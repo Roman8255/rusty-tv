@@ -55,14 +55,22 @@ pub enum Remote {
     Wallpaper(PathBuf),
 }
 
+/// Ends a running server.
+#[derive(Debug, Default)]
+pub struct Stop {
+    /// Set, followed by one connection to the port.
+    pub asked: AtomicBool,
+    /// Set by the server once the port is free again.
+    pub done: AtomicBool,
+}
+
 /// How a phone reaches this TV.
 #[derive(Debug, Clone)]
 pub struct ServerInfo {
     /// LAN IPv4 address, e.g. "192.168.0.10".
     pub ip: String,
     pub port: u16,
-    /// Set, followed by one connection to the port, to end this server.
-    pub stop: Arc<AtomicBool>,
+    pub stop: Arc<Stop>,
     /// Full URL including the pairing token; this goes into the QR code.
     pub pair_url: String,
     /// Code to type when the address is entered by hand.

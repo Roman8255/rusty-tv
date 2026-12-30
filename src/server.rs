@@ -7,7 +7,7 @@
 //! typing the PIN shown on the TV) may control the computer. Traffic is plain HTTP,
 //! so it is only as private as the local network.
 
-use crate::model::{self, Button, Key, Remote, ServerInfo};
+use crate::model::{self, Button, Key, Remote, ServerInfo, Stop};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{self, Cursor, Read, Write};
@@ -76,9 +76,9 @@ fn start_with(
 ) -> io::Result<ServerInfo> {
     let listener = listen(bind, port)?;
     let port = listener.local_addr()?.port();
-    let token = load_or_create_token(dir)?;
-    let pin = random_pin()?;
-    let stop = Arc::new(AtomicBool::new(false));
+    let token = load_or_create(dir, "token", is_token, random_token)?;
+    let pin = load_or_create(dir, "pin", is_pin, random_pin)?;
+    let stop = Arc::new(Stop::default());
     let ip = if bind.is_loopback() { bind } else { lan_ip() };
     let info = ServerInfo {
         ip: ip.to_string(),
@@ -98,10 +98,11 @@ fn start_with(
         clients: Mutex::new(HashMap::new()),
         uploading: AtomicBool::new(false),
         timeouts,
+        stop: stop.clone(),
     });
     std::thread::Builder::new()
         .name("rusty-tv-remote".into())
-        .spawn(move || accept_loop(listener, shared, stop))?;
+        .spawn(move || accept_loop(listener, shared))?;
     Ok(info)
 }
 
@@ -186,33 +187,59 @@ fn restrict(path: &Path, mode: u32) {
 #[cfg(not(unix))]
 fn restrict(_path: &Path, _mode: u32) {}
 
-fn load_or_create_token(dir: &Path) -> io::Result<String> {
-    let path = dir.join("token");
+/// A secret kept between starts, readable by this user only.
+fn load_or_create(
+    dir: &Path,
+    name: &str,
+    valid: fn(&str) -> bool,
+    create: fn() -> io::Result<String>,
+) -> io::Result<String> {
+    let path = dir.join(name);
     if std::fs::create_dir_all(dir).is_ok() {
         restrict(dir, 0o700);
     }
     if let Ok(saved) = std::fs::read_to_string(&path) {
         let saved = saved.trim();
-        if is_token(saved) {
+        if valid(saved) {
             restrict(&path, 0o600);
             return Ok(saved.to_string());
         }
     }
-    let token: String = random_bytes::<32>()?
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let secret = create()?;
 
     let _ = std::fs::remove_file(&path);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    // If it cannot be saved the token still works until the app closes.
+    // If it cannot be saved it still works until the app closes.
     if let Ok(mut file) = options.open(&path) {
-        let _ = file.write_all(token.as_bytes());
+        let _ = file.write_all(secret.as_bytes());
     }
-    Ok(token)
+    Ok(secret)
+}
+
+fn is_pin(s: &str) -> bool {
+    s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn random_token() -> io::Result<String> {
+    Ok(random_bytes::<32>()?
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Throws the PIN and the pairing token away; the next start makes new ones, so
+/// every phone paired so far has to pair again.
+pub fn forget_pairing(dir: &Path) -> io::Result<()> {
+    for name in ["token", "pin"] {
+        match std::fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -277,6 +304,7 @@ struct Shared {
     clients: Mutex<HashMap<IpAddr, usize>>,
     uploading: AtomicBool,
     timeouts: Timeouts,
+    stop: Arc<Stop>,
 }
 
 impl Shared {
@@ -327,14 +355,21 @@ impl Drop for Slot {
     }
 }
 
-/// Ends the accept loop and frees the port. Open connections finish on their own.
+/// Ends the server: frees the port, and connected phones are dropped before
+/// anything more they send is acted on. Waits briefly for the port.
 pub fn stop(info: &ServerInfo) {
-    info.stop.store(true, Ordering::SeqCst);
+    info.stop.asked.store(true, Ordering::SeqCst);
     let wake = SocketAddr::from((Ipv4Addr::LOCALHOST, info.port));
     let _ = TcpStream::connect_timeout(&wake, Duration::from_millis(500));
+    for _ in 0..50 {
+        if info.stop.done.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
-fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
+fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     loop {
         let (stream, addr): (TcpStream, SocketAddr) = match listener.accept() {
             Ok(pair) => pair,
@@ -343,7 +378,9 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: Arc<AtomicBool>
                 continue;
             }
         };
-        if stop.load(Ordering::SeqCst) {
+        if shared.stop.asked.load(Ordering::SeqCst) {
+            drop(listener);
+            shared.stop.done.store(true, Ordering::SeqCst);
             return;
         }
         if !is_local_peer(addr.ip()) {
@@ -833,7 +870,11 @@ fn websocket(mut conn: Timed, req: Request, shared: &Shared) {
 
     // The page pings every few seconds, so a timeout means the phone is gone.
     loop {
-        match ws.read() {
+        let message = ws.read();
+        if shared.stop.asked.load(Ordering::SeqCst) {
+            return;
+        }
+        match message {
             Ok(Message::Text(text)) => match parse_command(text.as_str()) {
                 Some(Command::Ping) => {
                     if ws.send(Message::text(r#"{"t":"pong"}"#)).is_err() {
@@ -1076,9 +1117,12 @@ mod tests {
     #[test]
     fn token_is_persistent_and_private() {
         let dir = std::env::temp_dir().join(format!("rusty-tv-token-{}", std::process::id()));
-        let a = load_or_create_token(&dir).expect("create");
+        let a = load_or_create(&dir, "token", is_token, random_token).expect("create");
         assert!(is_token(&a));
-        assert_eq!(load_or_create_token(&dir).expect("load"), a);
+        assert_eq!(
+            load_or_create(&dir, "token", is_token, random_token).expect("load"),
+            a
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1089,7 +1133,9 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::write(dir.join("token"), "short").expect("corrupt");
-        assert!(is_token(&load_or_create_token(&dir).expect("replace")));
+        assert!(is_token(
+            &load_or_create(&dir, "token", is_token, random_token).expect("replace")
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(constant_time_eq("abc", "abc"));
         assert!(!constant_time_eq("abc", "abd"));
@@ -1290,5 +1336,33 @@ mod tests {
                 Err(_) => break,
             }
         }
+    }
+
+    #[test]
+    fn pairing_is_kept_until_forgotten_and_the_old_server_lets_go() {
+        let mut old = Server::new();
+        let again = |dir: &Path| {
+            let token = load_or_create(dir, "token", is_token, random_token).expect("token");
+            let pin = load_or_create(dir, "pin", is_pin, random_pin).expect("pin");
+            (token, pin)
+        };
+        let first = again(&old.dir);
+        assert_eq!(first, again(&old.dir));
+        assert_eq!(first.1, old.info.pin);
+
+        // A phone that is connected stops being listened to.
+        let origin = format!("http://{}", old.host());
+        let mut phone = old.ws(Some(&origin)).expect("connect");
+        let auth = format!(r#"{{"t":"auth","token":"{}"}}"#, old.token());
+        phone.send(Message::text(auth)).expect("auth");
+        assert!(text(&mut phone).contains("ok"));
+        stop(&old.info);
+        assert!(old.info.stop.done.load(Ordering::SeqCst));
+        let _ = phone.send(Message::text(r#"{"t":"key","k":"ok"}"#));
+        assert!(old.rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+        forget_pairing(&old.dir).expect("forget");
+        assert_ne!(first.0, again(&old.dir).0);
+        old.woken = Arc::default();
     }
 }

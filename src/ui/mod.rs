@@ -44,7 +44,10 @@ const SETTING_TILES: [(&str, Icon); 11] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Overlay {
-    Pair,
+    /// `change` tells that "Change PIN" is selected rather than "Close".
+    Pair {
+        change: bool,
+    },
     Search,
     Switcher,
     /// `reset` tells which of the two buttons is selected.
@@ -242,7 +245,7 @@ impl App {
         let view = std::env::var("RUSTY_TV_SCREENSHOT_VIEW").unwrap_or_default();
         let show_settings = screenshot.is_some() && view == "settings";
         let overlay = match view.as_str() {
-            "qr" if screenshot.is_some() => Some(Overlay::Pair),
+            "qr" if screenshot.is_some() => Some(Overlay::Pair { change: false }),
             "wallpaper" if screenshot.is_some() => Some(Overlay::Wallpaper { reset: false }),
             _ => None,
         };
@@ -398,6 +401,10 @@ impl App {
                 self.switcher_ok(ctx);
                 return;
             }
+            Some(Overlay::Pair { change: true }) => {
+                self.change_pin(ctx);
+                return;
+            }
             Some(Overlay::Wallpaper { reset: true }) => {
                 self.loading = None;
                 self.wallpaper = None;
@@ -415,7 +422,7 @@ impl App {
         let col = self.focus.col();
         match self.focus.row {
             TOP if col == 0 => self.open_search(""),
-            TOP => self.overlay = Some(Overlay::Pair),
+            TOP => self.overlay = Some(Overlay::Pair { change: false }),
             RECENT => {
                 if let Some(&index) = self.recent.get(col) {
                     self.launch(ctx, index);
@@ -426,7 +433,7 @@ impl App {
             }
             APPS => self.launch(ctx, col),
             SETTINGS => match col {
-                0 => self.overlay = Some(Overlay::Pair),
+                0 => self.overlay = Some(Overlay::Pair { change: false }),
                 1 => self.overlay = Some(Overlay::Wallpaper { reset: false }),
                 8 => self.change_port(ctx),
                 9 => self.toggle_fullscreen(ctx),
@@ -488,6 +495,33 @@ impl App {
         }
     }
 
+    /// New PIN and pairing token; paired phones are disconnected for good.
+    fn change_pin(&mut self, ctx: &Context) {
+        if model::demo() {
+            return;
+        }
+        let port = self.info.port;
+        crate::server::stop(&self.info);
+        let started =
+            crate::server::forget_pairing(&model::data_dir()).and_then(|()| (self.serve)(port));
+        let now = ctx.input(|i| i.time);
+        match started {
+            Ok(info) => {
+                self.qr = Qr::new(&info.pair_url);
+                self.info = info;
+                self.toast = Some(("New PIN. Pair your phones again.".to_string(), now + 4.0));
+            }
+            Err(error) => {
+                // The old server is gone: bring one back so the remote still works.
+                if let Ok(info) = (self.serve)(port) {
+                    self.qr = Qr::new(&info.pair_url);
+                    self.info = info;
+                }
+                self.toast = Some((format!("Could not change the PIN: {error}"), now + 5.0));
+            }
+        }
+    }
+
     fn accent(&self) -> Color32 {
         ACCENTS[self.config.accent % ACCENTS.len()].1
     }
@@ -516,7 +550,11 @@ impl App {
                 Dir::Right => *reset = true,
                 _ => {}
             },
-            Some(Overlay::Pair) => {}
+            Some(Overlay::Pair { change }) => match dir {
+                Dir::Left => *change = false,
+                Dir::Right => *change = true,
+                _ => {}
+            },
             Some(Overlay::Search) => self.search_move(matches!(dir, Dir::Down | Dir::Right)),
             Some(Overlay::Switcher) => self.switcher_step(
                 matches!(dir, Dir::Down | Dir::Right),
@@ -889,8 +927,11 @@ impl App {
         // A screenshot must not catch a panel half open.
         let popup_ease = if self.screenshot.is_some() { 1.0 } else { ease };
         if let Some(overlay) = self.overlay {
-            if self.shown != Some(overlay) {
-                self.shown = Some(overlay);
+            let same =
+                |shown: Overlay| std::mem::discriminant(&shown) == std::mem::discriminant(&overlay);
+            let opened = !self.shown.is_some_and(same);
+            self.shown = Some(overlay);
+            if opened {
                 self.popup.now = 0.0;
                 self.pick.jump(self.picked());
             }
@@ -995,19 +1036,17 @@ impl App {
             return self.switcher_pointer(ctx, l, pos, clicked);
         }
         if let Some(overlay) = self.overlay {
-            let [close, reset] = overlay_buttons(l);
-            let has_reset = matches!(overlay, Overlay::Wallpaper { .. });
-            if has_reset && (close.contains(pos) || reset.contains(pos)) {
-                self.overlay = Some(Overlay::Wallpaper {
-                    reset: reset.contains(pos),
+            let [close, other] = overlay_buttons(l);
+            if close.contains(pos) || other.contains(pos) {
+                let on = other.contains(pos);
+                self.overlay = Some(match overlay {
+                    Overlay::Wallpaper { .. } => Overlay::Wallpaper { reset: on },
+                    _ => Overlay::Pair { change: on },
                 });
                 if clicked {
                     self.activate(ctx);
                 }
-            } else if clicked
-                && (!overlay_panel(l).contains(pos)
-                    || (!has_reset && close_pair_button(l).contains(pos)))
-            {
+            } else if clicked && !overlay_panel(l).contains(pos) {
                 self.overlay = None;
             }
             return;
@@ -1418,7 +1457,7 @@ impl App {
         let address = format!("http://{}:{}", self.info.ip, self.info.port);
         match overlay {
             Overlay::Search | Overlay::Switcher => {}
-            Overlay::Pair => {
+            Overlay::Pair { change } => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(
                     124.0,
@@ -1435,7 +1474,8 @@ impl App {
                 line(204.0, &address, 26.0, TEXT);
                 line(254.0, "PIN", 16.0, white(150));
                 line(294.0, &self.info.pin, 46.0, TEXT);
-                button(close_pair_button(l), "Close", true);
+                button(close, "Close", !change);
+                button(reset, "Change PIN", change);
             }
             Overlay::Wallpaper { reset: selected } => {
                 line(72.0, "Wallpaper", 34.0, TEXT);
@@ -1566,10 +1606,6 @@ fn overlay_buttons(l: &Layout) -> [Rect; 2] {
         )
     };
     [at(440.0, 140.0), at(596.0, 210.0)]
-}
-
-fn close_pair_button(l: &Layout) -> Rect {
-    overlay_buttons(l)[0]
 }
 
 /// The drawn logo of a built-in web app.

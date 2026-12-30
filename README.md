@@ -72,6 +72,7 @@ cargo run --release -- --fullscreen
 
 The top bar shows the address of the remote and its PIN (port 6767; change it in Settings or with `RUSTY_TV_PORT`). Click it to get
 the QR code. Whoever can see the screen and is on your network can pair.
+The PIN stays the same between starts; **Change PIN** in that window makes a new one and disconnects every paired phone.
 
 ### macOS
 
