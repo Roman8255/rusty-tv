@@ -1,0 +1,8 @@
+[Desktop Entry]
+# Autostart example: put rusty-tv on your PATH, then copy this file to ~/.config/autostart/
+Type=Application
+Name=Rusty TV
+Icon=rusty-tv
+Comment=TV home screen with a phone remote
+Exec=rusty-tv --fullscreen
+Terminal=false

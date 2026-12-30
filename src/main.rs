@@ -1,0 +1,66 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod apps;
+mod input;
+mod model;
+mod server;
+mod ui;
+
+use eframe::egui;
+use std::sync::{mpsc, Arc};
+
+fn icon() -> egui::IconData {
+    let png = include_bytes!("../assets/icon.png");
+    image::load_from_memory(png)
+        .map(|image| {
+            let image = image.into_rgba8();
+            let (width, height) = image.dimensions();
+            egui::IconData {
+                rgba: image.into_raw(),
+                width,
+                height,
+            }
+        })
+        .unwrap_or_default()
+}
+
+fn main() -> eframe::Result {
+    let fullscreen = std::env::args().any(|a| a == "--fullscreen")
+        || (!model::demo() && model::Config::load().start_fullscreen);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_app_id("rusty-tv")
+            .with_icon(icon())
+            .with_title("Rusty TV")
+            .with_inner_size([1280.0, 720.0])
+            .with_min_inner_size([800.0, 450.0])
+            .with_fullscreen(fullscreen),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Rusty TV",
+        options,
+        Box::new(|cc| {
+            let (tx, rx) = mpsc::channel();
+            let ctx = cc.egui_ctx.clone();
+            let port = std::env::var("RUSTY_TV_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(model::DEFAULT_PORT);
+            let mut info = server::start(port, tx, Arc::new(move || ctx.request_repaint()))?;
+            let mut config = model::Config::load();
+            if model::demo() {
+                info.ip = "192.168.1.50".into();
+                info.pair_url = format!("http://{}:{}/#demo", info.ip, info.port);
+                info.pin = "123456".into();
+                config = model::Config {
+                    recent: ["web:youtube", "web:spotify", "web:voyo"]
+                        .map(String::from)
+                        .to_vec(),
+                    ..Default::default()
+                };
+            }
+            Ok(Box::new(ui::App::new(cc, config, rx, info)))
+        }),
+    )
+}
