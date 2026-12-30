@@ -35,11 +35,13 @@
   .dpadwrap { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; container-type:size }
   .dpad { width:min(100cqw,100cqh,340px); height:min(100cqw,100cqh,340px); border-radius:50%; background:var(--card);
     display:grid; grid-template:repeat(3,1fr)/repeat(3,1fr); gap:4px; padding:10px }
-  .dbox { position:relative; width:min(100cqw,100cqh,340px); height:min(100cqw,100cqh,340px) }
-  .dbox .dpad { width:100%; height:100% }
-  .corner { position:absolute; width:17%; height:17%; min-height:0; padding:0; border-radius:50%; background:var(--card2);
-    display:flex; align-items:center; justify-content:center }
-  .corner svg { width:46%; height:46%; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+  .dbox { position:relative; width:min(100cqw,100cqh,380px); height:min(100cqw,100cqh,380px) }
+  .dbox .dpad { position:absolute; inset:6%; width:88%; height:88% }
+  /* Rounded squares with a bite taken out where the circle is. Only the shape itself takes touches. */
+  .corner { position:absolute; width:30%; height:30%; min-height:0; padding:0; background:none; border-radius:0; pointer-events:none }
+  .corner svg { display:block; width:100%; height:100%; overflow:visible }
+  .corner .shape { fill:var(--card2); stroke:var(--card2); stroke-width:6; stroke-linejoin:round; pointer-events:visiblePainted }
+  .corner .icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
   .tl { top:0; left:0 } .tr { top:0; right:0 } .bl { bottom:0; left:0 } .br { bottom:0; right:0 }
   .dpad button { background:none; font-size:26px; border-radius:50%; min-height:0 }
   .dpad [data-key=up] { grid-area:1/2 } .dpad [data-key=left] { grid-area:2/1 }
@@ -85,10 +87,10 @@
         <button data-key="right" data-repeat aria-label="Right">&#9654;</button>
         <button data-key="down" data-repeat aria-label="Down">&#9660;</button>
       </div>
-        <button class="corner tl" data-key="apps" aria-label="Open apps"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="12" height="12" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4"/></svg></button>
-        <button class="corner tr" data-key="search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
-        <button class="corner bl" data-key="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
-        <button class="corner br" data-key="home" aria-label="Home"><svg viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg></button>
+        <button class="corner tl" data-key="apps" aria-label="Open apps"><svg viewBox="0 0 30 30"><path class="shape" d="M3 3H27V5.04A50.5 50.5 0 0 0 5.04 27H3Z"/><svg class="icon" x="5.5" y="5.5" width="8" height="8" viewBox="0 0 24 24"><rect x="3" y="7" width="12" height="12" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4"/></svg></svg></button>
+        <button class="corner tr" data-key="search" aria-label="Search"><svg viewBox="0 0 30 30"><path class="shape" d="M3 3H27V5.04A50.5 50.5 0 0 0 5.04 27H3Z" transform="matrix(-1 0 0 1 30 0)"/><svg class="icon" x="16.5" y="5.5" width="8" height="8" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></svg></button>
+        <button class="corner bl" data-key="back" aria-label="Back"><svg viewBox="0 0 30 30"><path class="shape" d="M3 3H27V5.04A50.5 50.5 0 0 0 5.04 27H3Z" transform="matrix(1 0 0 -1 0 30)"/><svg class="icon" x="5.5" y="16.5" width="8" height="8" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></svg></button>
+        <button class="corner br" data-key="home" aria-label="Home"><svg viewBox="0 0 30 30"><path class="shape" d="M3 3H27V5.04A50.5 50.5 0 0 0 5.04 27H3Z" transform="matrix(-1 0 0 -1 30 30)"/><svg class="icon" x="16.5" y="16.5" width="8" height="8" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg></svg></button>
       </div></div>
       <div class="row"><button data-full>Fullscreen</button></div>
     </section>
