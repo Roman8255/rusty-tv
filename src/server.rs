@@ -78,10 +78,12 @@ fn start_with(
     let port = listener.local_addr()?.port();
     let token = load_or_create_token(dir)?;
     let pin = random_pin()?;
+    let stop = Arc::new(AtomicBool::new(false));
     let ip = if bind.is_loopback() { bind } else { lan_ip() };
     let info = ServerInfo {
         ip: ip.to_string(),
         port,
+        stop: stop.clone(),
         pair_url: format!("http://{ip}:{port}/#{token}"),
         pin: pin.clone(),
     };
@@ -99,7 +101,7 @@ fn start_with(
     });
     std::thread::Builder::new()
         .name("rusty-tv-remote".into())
-        .spawn(move || accept_loop(listener, shared))?;
+        .spawn(move || accept_loop(listener, shared, stop))?;
     Ok(info)
 }
 
@@ -325,7 +327,14 @@ impl Drop for Slot {
     }
 }
 
-fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
+/// Ends the accept loop and frees the port. Open connections finish on their own.
+pub fn stop(info: &ServerInfo) {
+    info.stop.store(true, Ordering::SeqCst);
+    let wake = SocketAddr::from((Ipv4Addr::LOCALHOST, info.port));
+    let _ = TcpStream::connect_timeout(&wake, Duration::from_millis(500));
+}
+
+fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     loop {
         let (stream, addr): (TcpStream, SocketAddr) = match listener.accept() {
             Ok(pair) => pair,
@@ -334,6 +343,9 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
                 continue;
             }
         };
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
         if !is_local_peer(addr.ip()) {
             continue;
         }

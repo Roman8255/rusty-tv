@@ -47,7 +47,7 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 
 - **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.
 - **Phone remote in the browser.** Scan the QR code: arrows, trackpad with scrolling, live keyboard.
-- **Make it yours.** Accent color, interface size, 12/24 h clock, your own wallpaper sent from the phone.
+- **Make it yours.** Accent color, interface size, 12/24 h clock, remote port, your own wallpaper sent from the phone.
 - **Fast and light.** Native Rust with [egui](https://github.com/emilk/egui); it redraws only when something changes.
 - **Full screen** with `F` / `F11`, a setting to start that way, or `--fullscreen`.
 
@@ -61,7 +61,8 @@ cargo run --release
 cargo run --release -- --fullscreen
 ```
 
-The top bar shows the address of the remote (port 8787, change it with `RUSTY_TV_PORT`). Click it to get the QR code.
+The top bar shows the address of the remote and its PIN (port 6767; change it in Settings or with `RUSTY_TV_PORT`). Click it to get
+the QR code. Whoever can see the screen and is on your network can pair.
 
 ### macOS
 

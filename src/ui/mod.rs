@@ -31,6 +31,7 @@ const SETTING_TILES: [(&str, Icon); 9] = [
     ("Clock", Icon::Clock),
     ("Recent row", Icon::Recent),
     ("Start full screen", Icon::Start),
+    ("Port", Icon::Remote),
     ("Full screen", Icon::Fullscreen),
     ("Quit", Icon::Power),
 ];
@@ -43,6 +44,9 @@ enum Overlay {
         reset: bool,
     },
 }
+
+/// Starts the web remote on a port.
+pub type Serve = Box<dyn Fn(u16) -> std::io::Result<ServerInfo>>;
 
 /// A value that glides towards its target.
 #[derive(Debug, Clone, Copy, Default)]
@@ -162,6 +166,7 @@ impl App {
         config: Config,
         rx: Receiver<Remote>,
         info: ServerInfo,
+        serve: Serve,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
         let (tx, scan) = mpsc::channel();
@@ -319,8 +324,9 @@ impl App {
             SETTINGS => match col {
                 0 => self.overlay = Some(Overlay::Pair),
                 1 => self.overlay = Some(Overlay::Wallpaper { reset: false }),
-                7 => self.toggle_fullscreen(ctx),
-                8 => ctx.send_viewport_cmd(ViewportCommand::Close),
+                7 => self.change_port(ctx),
+                8 => self.toggle_fullscreen(ctx),
+                9 => ctx.send_viewport_cmd(ViewportCommand::Close),
                 other => self.change_setting(other),
             },
             _ => {}
@@ -354,6 +360,29 @@ impl App {
         self.follow = true;
     }
 
+    /// Moves the remote to the next offered port. A busy port falls through to a
+    /// following one, and the top bar always shows the real number.
+    fn change_port(&mut self, ctx: &Context) {
+        let at = model::PORTS.iter().position(|&p| p == self.config.port());
+        let next = model::PORTS[at.map_or(0, |i| (i + 1) % model::PORTS.len())];
+        if model::demo() {
+            return;
+        }
+        match (self.serve)(next) {
+            Ok(info) => {
+                crate::server::stop(&self.info);
+                self.qr = Qr::new(&info.pair_url);
+                self.info = info;
+                self.config.port = next;
+                self.config.save();
+            }
+            Err(error) => {
+                let now = ctx.input(|i| i.time);
+                self.toast = Some((format!("Port {next} failed: {error}"), now + 5.0));
+            }
+        }
+    }
+
     fn accent(&self) -> Color32 {
         ACCENTS[self.config.accent % ACCENTS.len()].1
     }
@@ -368,6 +397,7 @@ impl App {
             4 => (if c.clock_12h { "12 h" } else { "24 h" }).to_string(),
             5 => on(!c.hide_recent).to_string(),
             6 => on(c.start_fullscreen).to_string(),
+            7 => self.info.port.to_string(),
             _ => return name.to_string(),
         };
         format!("{name}: {value}")
@@ -790,7 +820,7 @@ impl App {
             p,
             pill.left_center() + vec2(52.0 * s, 0.0),
             Align2::LEFT_CENTER,
-            &format!("{}:{}", self.info.ip, self.info.port),
+            &format!("{}:{} - {}", self.info.ip, self.info.port, self.info.pin),
             19.0 * s,
             front,
             pill.width() - 64.0 * s,

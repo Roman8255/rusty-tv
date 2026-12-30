@@ -1,9 +1,14 @@
 //! Types shared by the TV UI, the web remote server and system input.
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 /// TCP port for the web remote. `RUSTY_TV_PORT` overrides it.
-pub const DEFAULT_PORT: u16 = 8787;
+pub const DEFAULT_PORT: u16 = 6767;
+
+/// Ports offered in Settings.
+pub const PORTS: [u16; 4] = [DEFAULT_PORT, 8080, 8787, 9000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -52,6 +57,8 @@ pub struct ServerInfo {
     /// LAN IPv4 address, e.g. "192.168.0.10".
     pub ip: String,
     pub port: u16,
+    /// Set, followed by one connection to the port, to end this server.
+    pub stop: Arc<AtomicBool>,
     /// Full URL including the pairing token; this goes into the QR code.
     pub pair_url: String,
     /// Code to type when the address is entered by hand.
@@ -71,12 +78,22 @@ pub struct Config {
     pub clock_12h: bool,
     pub hide_recent: bool,
     pub start_fullscreen: bool,
+    /// Port of the web remote; 0 means `DEFAULT_PORT`.
+    pub port: u16,
 }
 
 /// Interface sizes offered in Settings, in percent.
 pub const SCALES: [u32; 6] = [80, 90, 100, 110, 120, 130];
 
 impl Config {
+    pub fn port(&self) -> u16 {
+        if self.port == 0 {
+            DEFAULT_PORT
+        } else {
+            self.port
+        }
+    }
+
     pub fn load() -> Self {
         std::fs::read(data_dir().join("config.json"))
             .ok()

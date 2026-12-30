@@ -43,12 +43,17 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let (tx, rx) = mpsc::channel();
             let ctx = cc.egui_ctx.clone();
+            // Kept so that Settings can move the remote to another port.
+            let serve: ui::Serve = Box::new(move |port| {
+                let ctx = ctx.clone();
+                server::start(port, tx.clone(), Arc::new(move || ctx.request_repaint()))
+            });
+            let mut config = model::Config::load();
             let port = std::env::var("RUSTY_TV_PORT")
                 .ok()
                 .and_then(|p| p.parse().ok())
-                .unwrap_or(model::DEFAULT_PORT);
-            let mut info = server::start(port, tx, Arc::new(move || ctx.request_repaint()))?;
-            let mut config = model::Config::load();
+                .unwrap_or(config.port());
+            let mut info = serve(port)?;
             if model::demo() {
                 info.ip = "192.168.1.50".into();
                 info.pair_url = format!("http://{}:{}/#demo", info.ip, info.port);
@@ -60,7 +65,7 @@ fn main() -> eframe::Result {
                     ..Default::default()
                 };
             }
-            Ok(Box::new(ui::App::new(cc, config, rx, info)))
+            Ok(Box::new(ui::App::new(cc, config, rx, info, serve)))
         }),
     )
 }
