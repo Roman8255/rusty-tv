@@ -1019,15 +1019,19 @@ impl App {
         let s = l.s;
         let right = l.screen.right() - l.margin;
         let y = l.screen.top() + 54.0 * s;
-        draw::text(
-            p,
-            pos2(l.screen.left() + l.margin, y),
-            Align2::LEFT_CENTER,
-            "Rusty TV",
-            30.0 * s,
-            TEXT,
-            300.0 * s,
-        );
+        // The one bundled font is light, so the name is emboldened by drawing it
+        // a few times, a fraction of a point apart.
+        for (dx, dy) in [(0.0, 0.0), (0.7, 0.0), (1.4, 0.0), (0.35, 0.4), (1.05, 0.4)] {
+            draw::text(
+                p,
+                pos2(l.screen.left() + l.margin, y) + vec2(dx, dy) * s,
+                Align2::LEFT_CENTER,
+                "Rusty TV",
+                31.0 * s,
+                TEXT,
+                300.0 * s,
+            );
+        }
         draw::text(
             p,
             pos2(right, y - 10.0 * s),
