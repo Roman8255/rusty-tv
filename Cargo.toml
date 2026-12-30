@@ -8,6 +8,7 @@ repository = "https://github.com/Roman8255/rusty-tv"
 
 [dependencies]
 chrono = "0.4.46"
+cpal = "0.18.2"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 enigo = "0.6.1"
 getrandom = "0.4.4"

@@ -8,6 +8,7 @@ mod input;
 mod model;
 mod running;
 mod server;
+mod sync;
 mod system;
 mod ui;
 

@@ -35,10 +35,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # libxkbcommon (through enigo) is the only library linked at build time; X11, Wayland and GL are loaded when the app runs.
+      # libxkbcommon (through enigo) and ALSA (through cpal) are the only libraries linked at build time; X11, Wayland and GL are loaded when the app runs.
       - name: Build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends pkg-config libxkbcommon-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends pkg-config libxkbcommon-dev libasound2-dev
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -69,13 +69,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build dependencies
         if: runner.os == 'Linux' && matrix.name != 'linux-armv7'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends pkg-config libxkbcommon-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends pkg-config libxkbcommon-dev libasound2-dev
       - name: Build dependencies (armv7 cross-compile)
         if: matrix.name == 'linux-armv7'
         run: |
           sudo dpkg --add-architecture armhf
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends pkg-config gcc-arm-linux-gnueabihf libc6-dev-armhf-cross libxkbcommon-dev:armhf
+          sudo apt-get install -y -qq --no-install-recommends pkg-config gcc-arm-linux-gnueabihf libc6-dev-armhf-cross libxkbcommon-dev:armhf libasound2-dev:armhf
           {
             echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc"
             echo "CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc"

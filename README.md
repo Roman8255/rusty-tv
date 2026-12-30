@@ -60,6 +60,9 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 - **Light animations** for cards, lists and panels; switch them off in Settings for a slow computer.
 - **Full screen** with `F` / `F11`, a setting to start that way, or `--fullscreen`.
 - **Volume and playback** buttons on the phone.
+- **Audio offset calibration:** a dot runs along a line and you move a click until it lands on it. On Linux (PulseAudio or PipeWire)
+  the value is applied to the audio output, so players that follow the output latency shift their picture; this has not been tried on
+  real hardware. macOS and Windows offer no such setting, so there it is only stored.
 - **Your apps your way:** add web apps from the phone, favourite, move and hide apps (right-click, `M`, or Options on the phone).
 - **Send from the phone:** a link to open, a file (saved to `Downloads/Rusty TV`), text for the clipboard, a note on screen.
 - **Profiles and kids mode:** three profiles with their own app lists; kids mode shows only favourites until a parent PIN.
@@ -77,8 +80,8 @@ Kids mode limits what Rusty TV offers; it does not lock the computer. If the par
 
 ## Run
 
-You need a stable [Rust toolchain](https://rustup.rs/). On Linux, first install `pkg-config` and the `libxkbcommon` development package
-(`libxkbcommon-dev` on Debian and Ubuntu).
+You need a stable [Rust toolchain](https://rustup.rs/). On Linux, first install `pkg-config` and the `libxkbcommon` and ALSA development
+packages (`libxkbcommon-dev libasound2-dev` on Debian and Ubuntu).
 
 ```sh
 cargo run --release
@@ -96,7 +99,7 @@ app in System Settings > Privacy & Security > Accessibility.
 
 ### Linux
 
-- At run time it needs `libxkbcommon` and the usual X11 or Wayland and OpenGL/EGL libraries of a desktop system.
+- At run time it needs `libxkbcommon`, ALSA (`libasound2`) and the usual X11 or Wayland and OpenGL/EGL libraries of a desktop system.
 - Input to other apps goes through X11. In a Wayland session it reaches XWayland windows at most, not native Wayland ones.
 - To start it at login, see [packaging/rusty-tv.desktop](packaging/rusty-tv.desktop).
 

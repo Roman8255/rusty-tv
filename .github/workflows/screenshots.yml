@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends pkg-config xvfb xauth libgl1 libgl1-mesa-dri libegl1 \
-            libxkbcommon-dev libxkbcommon-x11-0 libx11-6 libxcursor1 libxi6 libxrandr2 libwayland-client0
+            libxkbcommon-dev libasound2-dev libxkbcommon-x11-0 libx11-6 libxcursor1 libxi6 libxrandr2 libwayland-client0
           python3 -m venv "$RUNNER_TEMP/playwright"
           "$RUNNER_TEMP/playwright/bin/pip" install -q playwright==1.66.1
           "$RUNNER_TEMP/playwright/bin/playwright" install --with-deps chromium

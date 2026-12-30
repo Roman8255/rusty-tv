@@ -326,6 +326,8 @@ fn no_text_is_cut_off() {
     check(&mut tv);
     tv.app.received(&ctx, "/tmp/film.mp4".into());
     check(&mut tv);
+    tv.app.open_sync(&ctx);
+    check(&mut tv);
     assert!(cut.is_empty(), "{cut:?}");
 }
 
@@ -430,4 +432,28 @@ fn the_screensaver_shows_the_wallpaper_photo() {
     // Once behind the home screen, once more over it for the screensaver.
     tv.app.saver = true;
     assert_eq!(tv.pictures(id), 2);
+}
+
+#[test]
+fn the_audio_offset_is_tried_with_arrows_and_saved_with_ok() {
+    let mut tv = Tv::new();
+    tv.press_setting("Audio offset");
+    assert!(tv.sees("+0 ms"));
+    let press = |tv: &mut Tv, key| {
+        tv.remote.send(Remote::Key(key)).unwrap();
+        tv.draw();
+    };
+    press(&mut tv, Key::Right);
+    press(&mut tv, Key::Right);
+    press(&mut tv, Key::Down);
+    assert!(tv.sees("+19 ms"));
+    assert_eq!(tv.app.config.audio_offset_ms, 0);
+    press(&mut tv, Key::Ok);
+    assert_eq!(tv.app.config.audio_offset_ms, 19);
+    assert_eq!(tv.app.overlay, None);
+
+    tv.press_setting("Audio offset");
+    press(&mut tv, Key::Left);
+    press(&mut tv, Key::Back);
+    assert_eq!(tv.app.config.audio_offset_ms, 19);
 }

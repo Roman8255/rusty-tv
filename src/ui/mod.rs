@@ -13,6 +13,7 @@ mod remotes;
 mod saver;
 mod search;
 mod switcher;
+mod sync;
 mod system;
 mod wallpaper;
 
@@ -51,6 +52,7 @@ enum Tile {
     StartFullscreen,
     Animations,
     Port,
+    AudioOffset,
     Fullscreen,
     Theme,
     Screensaver,
@@ -75,6 +77,7 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::StartFullscreen, "Start full screen", Icon::Start),
     (Tile::Animations, "Animations", Icon::Motion),
     (Tile::Port, "Port", Icon::Remote),
+    (Tile::AudioOffset, "Audio offset", Icon::Motion),
     (Tile::Fullscreen, "Full screen", Icon::Fullscreen),
     (Tile::Theme, "Theme", Icon::Color),
     (Tile::Screensaver, "Screensaver", Icon::Picture),
@@ -99,6 +102,7 @@ enum Overlay {
     Switcher,
     Menu,
     Pin(kids::Entry),
+    Sync,
     /// `reset` tells which of the two buttons is selected.
     Wallpaper {
         reset: bool,
@@ -217,6 +221,7 @@ pub struct App {
     /// Positions in `apps` of the "All apps" row.
     listed: Vec<usize>,
     menu: Menu,
+    sync: Option<sync::Calibration>,
     controllers: remotes::Controllers,
     guard: kids::Guard,
     pin_for: kids::PinFor,
@@ -328,6 +333,7 @@ impl App {
             recent: Vec::new(),
             listed: Vec::new(),
             menu: Menu::default(),
+            sync: None,
             controllers: Default::default(),
             guard: Default::default(),
             pin_for: Default::default(),
@@ -371,6 +377,11 @@ impl App {
             wheel: None,
         };
         app.apply_controllers(&ctx);
+        // The sound system forgets the offset when the computer restarts.
+        let offset = app.config.audio_offset_ms;
+        if offset != 0 && !model::demo() {
+            std::thread::spawn(move || crate::sync::apply(offset));
+        }
         app.refresh_apps();
         app.focus = app.home_focus();
         if app.screenshot.is_some() && view == "search" {
@@ -589,6 +600,7 @@ impl App {
                 return;
             }
             Tile::Port => return self.change_port(ctx),
+            Tile::AudioOffset => return self.open_sync(ctx),
             Tile::Fullscreen => return self.toggle_fullscreen(ctx),
             Tile::Apps => return self.open_library(),
             Tile::System => return self.open_system(),
@@ -722,6 +734,7 @@ impl App {
             Tile::StartFullscreen => on(c.start_fullscreen).to_string(),
             Tile::Animations => on(!c.no_animations).to_string(),
             Tile::Port => self.info.port.to_string(),
+            Tile::AudioOffset => format!("{:+} ms", c.audio_offset_ms),
             Tile::Autostart => on(c.autostart).to_string(),
             Tile::Gamepad => on(c.gamepad).to_string(),
             Tile::Profile => (c.profile + 1).to_string(),
@@ -757,6 +770,8 @@ impl App {
                 Dir::Left => entry.move_to(false),
                 Dir::Right => entry.move_to(true),
             },
+            // Takes its keys in `sync_key`.
+            Some(Overlay::Sync) => {}
             Some(Overlay::Switcher) => self.switcher_step(
                 matches!(dir, Dir::Down | Dir::Right),
                 matches!(dir, Dir::Up | Dir::Down),
@@ -777,6 +792,9 @@ impl App {
     }
 
     fn handle_key(&mut self, ctx: &Context, key: Key) {
+        if self.overlay == Some(Overlay::Sync) {
+            return self.sync_key(ctx, key);
+        }
         if self.overlay == Some(Overlay::Search) {
             match key {
                 Key::Backspace => return self.search_erase(),
@@ -977,6 +995,19 @@ impl App {
             }
         }
         for (key, repeat) in pressed {
+            if self.overlay == Some(Overlay::Sync) {
+                let key = match key {
+                    K::ArrowLeft => Key::Left,
+                    K::ArrowRight => Key::Right,
+                    K::ArrowUp => Key::Up,
+                    K::ArrowDown => Key::Down,
+                    K::Enter if !repeat => Key::Ok,
+                    K::Escape | K::Backspace => Key::Back,
+                    _ => continue,
+                };
+                self.sync_key(ctx, key);
+                continue;
+            }
             // Letters and Space are text here, not shortcuts.
             if searching {
                 match key {
@@ -1234,6 +1265,7 @@ impl App {
             Overlay::Switcher => self.paint_switcher(&p, &l),
             Overlay::Menu => self.paint_menu(&p, &l),
             Overlay::Pin(entry) => self.paint_pin(&p, &l, entry),
+            Overlay::Sync => self.paint_sync(&p, &l),
             other => self.paint_overlay(&p, &l, other),
         }
     }
@@ -1301,7 +1333,7 @@ impl App {
             return self.menu_pointer(ctx, l, pos, clicked);
         }
         // Entered with keys or the phone only.
-        if let Some(Overlay::Pin(_)) = self.overlay {
+        if let Some(Overlay::Pin(_) | Overlay::Sync) = self.overlay {
             return;
         }
         if let Some(overlay) = self.overlay {
@@ -1734,7 +1766,11 @@ impl App {
         };
         let address = format!("http://{}:{}", self.info.ip, self.info.port);
         match overlay {
-            Overlay::Search | Overlay::Switcher | Overlay::Menu | Overlay::Pin(_) => {}
+            Overlay::Search
+            | Overlay::Switcher
+            | Overlay::Menu
+            | Overlay::Pin(_)
+            | Overlay::Sync => {}
             Overlay::Pair { change } => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(
@@ -1869,6 +1905,11 @@ impl App {
         // After `pointer`, which may ask for the hand.
         self.cursor(&ctx);
         self.animate(&ctx);
+        self.tick_sync();
+        if self.overlay == Some(Overlay::Sync) {
+            // The dot moves all the time.
+            ctx.request_repaint();
+        }
 
         let painter = ui.painter().clone();
         self.paint_background(&painter, layout.screen);

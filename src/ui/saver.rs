@@ -30,7 +30,8 @@ impl App {
         let after = f64::from(self.config.screensaver) * 60.0;
         let now = ctx.input(|i| i.time);
         // Never over another app.
-        if after == 0.0 || !self.hub_focused {
+        // Nor over the audio calibration, where one mostly just listens.
+        if after == 0.0 || !self.hub_focused || self.overlay == Some(super::Overlay::Sync) {
             self.saver = false;
             self.last_input = now;
             return;
