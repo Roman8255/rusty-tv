@@ -211,7 +211,7 @@ impl App {
             info,
         };
         app.refresh_recent();
-        app.focus = Focus::new(app.lens());
+        app.focus = app.home_focus();
         if show_settings {
             app.focus.set(SETTINGS, 2);
         }
@@ -219,11 +219,30 @@ impl App {
     }
 
     fn lens(&self) -> [usize; ROWS] {
-        [1, self.recent.len(), self.apps.len(), SETTING_TILES.len()]
+        // An empty recent row still holds its placeholder.
+        let recent = if self.config.hide_recent {
+            0
+        } else {
+            self.recent.len().max(1)
+        };
+        [1, recent, self.apps.len(), SETTING_TILES.len()]
+    }
+
+    /// The first real app: the placeholder is not where anyone wants to start.
+    fn home_focus(&self) -> Focus {
+        let mut focus = Focus::new(self.lens());
+        if self.recent.is_empty() {
+            focus.row = APPS;
+        }
+        focus
     }
 
     /// Unknown ids are only hidden, not forgotten: the scan may still be running.
     fn refresh_recent(&mut self) {
+        if self.config.hide_recent {
+            self.recent.clear();
+            return;
+        }
         self.recent = self
             .config
             .recent
@@ -281,6 +300,9 @@ impl App {
             RECENT => {
                 if let Some(&index) = self.recent.get(col) {
                     self.launch(ctx, index);
+                } else {
+                    self.focus.set(APPS, 0);
+                    self.follow = true;
                 }
             }
             APPS => self.launch(ctx, col),
@@ -358,7 +380,7 @@ impl App {
 
     fn go_home(&mut self) {
         self.overlay = None;
-        self.focus = Focus::new(self.lens());
+        self.focus = self.home_focus();
         self.scroll_x.iter_mut().for_each(|x| x.target = 0.0);
         self.scroll_y.target = 0.0;
         self.follow = true;
@@ -775,6 +797,10 @@ impl App {
         grow: f32,
     ) {
         let s = l.s;
+        if row == RECENT && self.recent.is_empty() {
+            self.paint_placeholder(p, l, rect, grow);
+            return;
+        }
         let rect = rect.expand2(rect.size() * 0.045 * grow);
         let corner = 18.0 * s;
         if grow > 0.0 {
@@ -823,6 +849,32 @@ impl App {
             if grow > 0.5 { TEXT } else { white(175) },
             l.tile.x,
         );
+    }
+
+    /// Stands in the recent row until something has been opened.
+    fn paint_placeholder(&self, p: &egui::Painter, l: &Layout, tile: Rect, grow: f32) {
+        let s = l.s;
+        let rect = Rect::from_min_size(tile.min, vec2(l.tile.x * 2.0 + l.gap, l.tile.y));
+        let corner = 18.0 * s;
+        draw::fill(p, rect, corner, white(14 + (14.0 * grow) as u8));
+        draw::outline(p, rect, corner, 1.0, white(40));
+        if grow > 0.0 {
+            let ring = self.accent().gamma_multiply(grow.min(1.0));
+            draw::outline(p, rect, corner, 4.0 * s, ring);
+        }
+        let line = |dy: f32, content: &str, size: f32, color: Color32| {
+            draw::text(
+                p,
+                rect.center() + vec2(0.0, dy * s),
+                Align2::CENTER_CENTER,
+                content,
+                size * s,
+                color,
+                rect.width() - 32.0 * s,
+            );
+        };
+        line(-14.0, "Nothing here yet", 22.0, TEXT);
+        line(18.0, "Open your first app to get started", 16.0, white(160));
     }
 
     fn paint_rows(&self, p: &egui::Painter, l: &Layout, rows: &[usize]) {
@@ -1049,7 +1101,7 @@ impl eframe::App for App {
         let layout = Layout::new(ui.max_rect(), self.config.scale);
         self.keyboard(&ctx);
 
-        let rows: &[usize] = if self.recent.is_empty() {
+        let rows: &[usize] = if self.config.hide_recent {
             &[APPS, SETTINGS]
         } else {
             &[RECENT, APPS, SETTINGS]
