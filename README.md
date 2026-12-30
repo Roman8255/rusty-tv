@@ -63,9 +63,10 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 - **Your apps your way:** add web apps from the phone, favourite, move and hide apps (right-click, `M`, or Options on the phone).
 - **Send from the phone:** a link to open, a file (saved to `Downloads/Rusty TV`), text for the clipboard, a note on screen.
 - **Profiles and kids mode:** three profiles with their own app lists; kids mode shows only favourites until a parent PIN.
+  Single apps can be locked with the same PIN (in the app's options).
 - **Gamepad and TV remote (HDMI-CEC)**, off until you switch them on. CEC needs `cec-client` from libCEC.
 - **Power:** quit, sleep, restart or shut down, a sleep timer, and starting with the computer.
-- **Screensaver and themes.**
+- **Screensaver** (a moving clock over your wallpaper photo) **and themes.**
 - **System:** shortcuts to network and display settings, the Wake-on-LAN address, and casting receivers
   (AirPlay through [UxPlay](https://github.com/FDH2/UxPlay), DLNA through `gmediarender`, if installed).
 - **Add-ons:** a `.json` file in the add-ons folder adds a tile: `{"name": "Jellyfin", "url": "http://..."}` or
