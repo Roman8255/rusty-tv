@@ -1,0 +1,384 @@
+//! Built-in web apps and installed native apps.
+//!
+//! Platform differences use `cfg!` rather than `#[cfg]` so every branch is
+//! type-checked everywhere. Nothing is ever launched through a shell.
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Debug, Clone)]
+pub struct AppEntry {
+    /// Stable id, stored in `Config::recent`.
+    pub id: String,
+    pub name: String,
+    pub target: Target,
+}
+
+#[derive(Debug, Clone)]
+pub enum Target {
+    Web(&'static str),
+    /// A macOS `.app` bundle or a Windows `.lnk` shortcut.
+    Path(PathBuf),
+    /// Program and arguments from a Linux `.desktop` file.
+    Exec(Vec<String>),
+}
+
+pub fn builtin() -> Vec<AppEntry> {
+    [
+        ("youtube", "YouTube", "https://www.youtube.com"),
+        ("spotify", "Spotify", "https://open.spotify.com"),
+        ("voyo", "Voyo", "https://voyo.markiza.sk"),
+        ("netflix", "Netflix", "https://www.netflix.com"),
+    ]
+    .into_iter()
+    .map(|(id, name, url)| AppEntry {
+        id: format!("web:{id}"),
+        name: name.to_string(),
+        target: Target::Web(url),
+    })
+    .collect()
+}
+
+/// Stand-ins for installed apps in demo mode.
+pub fn sample() -> Vec<AppEntry> {
+    [
+        "Calculator",
+        "Files",
+        "Music",
+        "Photos",
+        "Settings",
+        "Weather",
+    ]
+    .into_iter()
+    .map(|name| AppEntry {
+        id: format!("demo:{name}"),
+        name: name.to_string(),
+        target: Target::Exec(Vec::new()),
+    })
+    .collect()
+}
+
+/// Installed native apps, sorted by name. Touches the disk: call off the UI thread.
+pub fn installed() -> Vec<AppEntry> {
+    let mut apps = if cfg!(target_os = "macos") {
+        scan_macos()
+    } else if cfg!(windows) {
+        scan_windows()
+    } else {
+        scan_linux()
+    };
+    apps.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id.clone()));
+    let mut seen = HashSet::new();
+    apps.retain(|a| a.name != "Rusty TV" && seen.insert(a.id.clone()));
+    apps
+}
+
+fn env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Collects files (or bundles) with extension `ext` below `dir`.
+fn walk(dir: &Path, ext: &str, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if path.extension() == Some(OsStr::new(ext)) {
+            out.push(path);
+        } else if depth > 0 && path.is_dir() {
+            walk(&path, ext, depth - 1, out);
+        }
+    }
+}
+
+fn path_app(prefix: &str, path: PathBuf) -> Option<AppEntry> {
+    let name = path.file_stem()?.to_string_lossy().into_owned();
+    Some(AppEntry {
+        id: format!("{prefix}:{name}"),
+        name,
+        target: Target::Path(path),
+    })
+}
+
+fn scan_macos() -> Vec<AppEntry> {
+    let mut dirs = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/System/Applications"),
+    ];
+    dirs.extend(env_path("HOME").map(|h| h.join("Applications")));
+    let mut found = Vec::new();
+    for dir in dirs {
+        walk(&dir, "app", 1, &mut found);
+    }
+    found
+        .into_iter()
+        .filter_map(|p| path_app("mac", p))
+        .collect()
+}
+
+fn scan_windows() -> Vec<AppEntry> {
+    let mut found = Vec::new();
+    for key in ["ProgramData", "APPDATA"] {
+        if let Some(base) = env_path(key) {
+            // One component at a time: explorer does not accept forward slashes.
+            let menu = ["Microsoft", "Windows", "Start Menu", "Programs"]
+                .iter()
+                .fold(base, |path, part| path.join(part));
+            walk(&menu, "lnk", 4, &mut found);
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|p| path_app("win", p))
+        .filter(|a| !a.name.to_lowercase().contains("uninstall"))
+        .collect()
+}
+
+fn scan_linux() -> Vec<AppEntry> {
+    let home_data =
+        env_path("XDG_DATA_HOME").or_else(|| env_path("HOME").map(|h| h.join(".local/share")));
+    let system = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_string());
+    let dirs = home_data
+        .into_iter()
+        .chain(system.split(':').map(PathBuf::from));
+
+    // The first file with a given desktop id wins, even when it hides the app.
+    let mut ids = HashSet::new();
+    let mut apps = Vec::new();
+    for dir in dirs {
+        let root = dir.join("applications");
+        let mut files = Vec::new();
+        walk(&root, "desktop", 3, &mut files);
+        for file in files {
+            let Ok(relative) = file.strip_prefix(&root) else {
+                continue;
+            };
+            let id = relative.to_string_lossy().replace('/', "-");
+            if !ids.insert(id.clone()) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            if let Some((name, argv)) = parse_desktop(&text) {
+                apps.push(AppEntry {
+                    id: format!("desktop:{id}"),
+                    name,
+                    target: Target::Exec(argv),
+                });
+            }
+        }
+    }
+    apps
+}
+
+/// Returns name and command line of a launchable `.desktop` file.
+fn parse_desktop(text: &str) -> Option<(String, Vec<String>)> {
+    let (mut name, mut exec, mut kind) = (None, None, None);
+    let mut in_entry = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_entry || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "Name" => name = Some(value.to_string()),
+            "Exec" => exec = Some(value),
+            "Type" => kind = Some(value),
+            "NoDisplay" | "Hidden" | "Terminal" if value == "true" => return None,
+            _ => {}
+        }
+    }
+    if kind != Some("Application") {
+        return None;
+    }
+    let argv = parse_exec(exec?);
+    if argv.is_empty() {
+        return None;
+    }
+    Some((name?, argv))
+}
+
+/// Splits an `Exec` value into arguments, honouring quotes and dropping field codes.
+fn parse_exec(exec: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let (mut quoted, mut started) = (false, false);
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                    started = true;
+                }
+            }
+            '%' => {
+                // `%%` is a literal percent; other codes stand for files we do not pass.
+                if chars.next() == Some('%') {
+                    current.push('%');
+                    started = true;
+                }
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    args.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            c => {
+                current.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        args.push(current);
+    }
+    args
+}
+
+/// A Chromium-based browser that supports `--app`. Chrome and Edge come first
+/// because Chromium usually lacks the DRM that Netflix and Spotify need.
+fn chromium() -> Option<PathBuf> {
+    let candidates: Vec<PathBuf> = if cfg!(target_os = "macos") {
+        let roots = [
+            Some(PathBuf::from("/Applications")),
+            env_path("HOME").map(|h| h.join("Applications")),
+        ];
+        ["Google Chrome", "Microsoft Edge", "Chromium"]
+            .iter()
+            .flat_map(|n| {
+                roots
+                    .iter()
+                    .flatten()
+                    .map(move |r| r.join(format!("{n}.app/Contents/MacOS/{n}")))
+            })
+            .collect()
+    } else if cfg!(windows) {
+        let roots = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map(env_path);
+        [
+            "Google/Chrome/Application/chrome.exe",
+            "Microsoft/Edge/Application/msedge.exe",
+            "Chromium/Application/chrome.exe",
+        ]
+        .iter()
+        .flat_map(|exe| roots.iter().flatten().map(move |r| r.join(exe)))
+        .collect()
+    } else {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        [
+            "google-chrome",
+            "google-chrome-stable",
+            "microsoft-edge",
+            "chromium",
+            "chromium-browser",
+        ]
+        .iter()
+        .flat_map(|exe| std::env::split_paths(&path).map(move |d| d.join(exe)))
+        .collect()
+    };
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+fn spawn(mut command: Command) -> std::io::Result<()> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Reap the child so it does not linger as a zombie.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+pub fn launch(app: &AppEntry) -> std::io::Result<()> {
+    let command = match &app.target {
+        Target::Web(url) => match chromium() {
+            Some(browser) => {
+                let mut c = Command::new(browser);
+                c.arg(format!("--app={url}")).arg("--start-fullscreen");
+                c
+            }
+            None => {
+                let mut c = if cfg!(target_os = "macos") {
+                    Command::new("open")
+                } else if cfg!(windows) {
+                    let mut c = Command::new("rundll32");
+                    c.arg("url.dll,FileProtocolHandler");
+                    c
+                } else {
+                    Command::new("xdg-open")
+                };
+                c.arg(url);
+                c
+            }
+        },
+        Target::Path(path) => {
+            let mut c = Command::new(if cfg!(windows) { "explorer" } else { "open" });
+            c.arg(path);
+            c
+        }
+        Target::Exec(argv) => {
+            let Some((program, args)) = argv.split_first() else {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            };
+            let mut c = Command::new(program);
+            c.args(args);
+            c
+        }
+    };
+    spawn(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exec_strips_field_codes_and_keeps_quotes() {
+        assert_eq!(
+            parse_exec(r#""/opt/My App/run" --new %U --x="a b" 100%% %f"#),
+            ["/opt/My App/run", "--new", "--x=a b", "100%"]
+        );
+    }
+
+    #[test]
+    fn desktop_entry_is_parsed_from_its_own_group() {
+        let text = "[Desktop Entry]\nType=Application\nName=Player\nName[sk]=Prehravac\n\
+                    Exec=player %F\n[Desktop Action new]\nName=Other\nExec=other\n";
+        let (name, argv) = parse_desktop(text).unwrap();
+        assert_eq!(name, "Player");
+        assert_eq!(argv, ["player"]);
+    }
+
+    #[test]
+    fn hidden_and_terminal_entries_are_skipped() {
+        for flag in ["NoDisplay", "Hidden", "Terminal"] {
+            let text = format!("[Desktop Entry]\nType=Application\nName=A\nExec=a\n{flag}=true\n");
+            assert!(parse_desktop(&text).is_none(), "{flag}");
+        }
+        assert!(parse_desktop("[Desktop Entry]\nType=Link\nName=A\nExec=a\n").is_none());
+    }
+}
