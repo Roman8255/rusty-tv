@@ -219,6 +219,7 @@ pub struct App {
     menu: Menu,
     controllers: remotes::Controllers,
     guard: kids::Guard,
+    pin_for: kids::PinFor,
     casting: system::Casting,
     /// When the computer goes to sleep, in egui time.
     sleep_at: Option<f64>,
@@ -329,6 +330,7 @@ impl App {
             menu: Menu::default(),
             controllers: Default::default(),
             guard: Default::default(),
+            pin_for: Default::default(),
             casting: Default::default(),
             sleep_at: None,
             sleep_minutes: 0,
@@ -409,11 +411,26 @@ impl App {
         let Some(app) = self.apps.get(index) else {
             return;
         };
-        let now = ctx.input(|i| i.time);
         let id = app.id.clone();
         if !self.allowed(&id) {
             return;
         }
+        if self.config.locked.contains(&id) {
+            return self.ask_pin(kids::PinFor::Open(id));
+        }
+        self.open_unlocked(ctx, &id);
+    }
+
+    /// Opens an app, or brings it forward. The PIN has been asked for.
+    fn open_unlocked(&mut self, ctx: &Context, id: &str) {
+        let Some(app) = self.apps.iter().find(|a| a.id == id) else {
+            return;
+        };
+        if !self.allowed(id) {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let id = app.id.clone();
         // An app that is already open comes forward instead of opening twice.
         self.running.retain_mut(|(_, process)| process.is_running());
         if self.running.iter().any(|(open, _)| *open == id) {

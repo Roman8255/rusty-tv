@@ -17,6 +17,8 @@ pub enum Action {
     MoveEarlier(String),
     MoveLater(String),
     Hide(String),
+    Lock(String),
+    Unlock(String),
     Remove(String),
     ShowHidden,
     /// Asks before doing it.

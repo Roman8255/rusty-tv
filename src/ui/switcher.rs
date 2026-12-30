@@ -1,5 +1,6 @@
 //! The open apps, side by side, like Command-Tab.
 use super::draw::{self, white, Icon, TEXT};
+use super::kids::PinFor;
 use super::{App, Layout, Overlay, LINK};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect, ViewportCommand};
 
@@ -112,7 +113,11 @@ impl App {
                 };
                 let id = id.clone();
                 self.overlay = None;
-                self.raise(ctx, &id);
+                if self.config.locked.contains(&id) {
+                    self.ask_pin(PinFor::Open(id));
+                } else {
+                    self.raise(ctx, &id);
+                }
             }
             Mode::CloseButton => self.switcher_ask_close(),
             Mode::Confirm(0) => {

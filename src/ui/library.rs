@@ -1,4 +1,5 @@
 //! Which apps are on the home screen and in what order.
+use super::kids::PinFor;
 use super::menu::{Action, Menu};
 use super::App;
 use crate::apps::{self, AppEntry};
@@ -66,6 +67,11 @@ impl App {
                 .item("Move right", Action::MoveLater(id.clone()));
         }
         menu = menu.item("Hide", Action::Hide(id.clone()));
+        menu = if self.config.locked.contains(&id) {
+            menu.item("Remove the PIN lock", Action::Unlock(id.clone()))
+        } else {
+            menu.item("Lock with PIN", Action::Lock(id.clone()))
+        };
         if id.starts_with(apps::CUSTOM) {
             menu = menu.item("Remove this web app", Action::Remove(id));
         }
@@ -86,6 +92,8 @@ impl App {
         let config = &mut self.config;
         match action {
             Action::Close => return,
+            Action::Lock(id) => return self.lock_app(ctx, id),
+            Action::Unlock(id) => return self.ask_pin(PinFor::Unlock(id)),
             Action::AskPower(what) => return self.ask_power(what),
             Action::Power(what) => return self.do_power(ctx, what),
             Action::SleepTimer(minutes) => return self.set_sleep_timer(ctx, minutes),

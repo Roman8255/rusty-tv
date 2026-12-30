@@ -46,6 +46,17 @@ impl Entry {
     }
 }
 
+/// What a right PIN leads to.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PinFor {
+    /// Kids mode on or off.
+    #[default]
+    Kids,
+    Open(String),
+    Lock(String),
+    Unlock(String),
+}
+
 #[derive(Default)]
 pub struct Guard {
     wrong: u32,
@@ -80,7 +91,23 @@ impl App {
                 return self.set_kids(true);
             }
         }
+        self.ask_pin(PinFor::Kids);
+    }
+
+    pub(super) fn ask_pin(&mut self, purpose: PinFor) {
+        self.pin_for = purpose;
         self.overlay = Some(Overlay::Pin(Entry::default()));
+    }
+
+    pub(super) fn lock_app(&mut self, ctx: &Context, id: String) {
+        // The first lock is also where the PIN gets chosen.
+        if self.config.parent_pin.is_none() {
+            return self.ask_pin(PinFor::Lock(id));
+        }
+        self.config.locked.push(id);
+        self.save();
+        let now = ctx.input(|i| i.time);
+        self.toast = Some(("Locked".to_string(), now + 3.0));
     }
 
     fn set_kids(&mut self, on: bool) {
@@ -98,18 +125,33 @@ impl App {
 
     pub(super) fn pin_ok(&mut self, ctx: &Context, entry: Entry) {
         let now = ctx.input(|i| i.time);
+        let purpose = std::mem::take(&mut self.pin_for);
         self.overlay = None;
         let Some(pin) = self.config.parent_pin.clone() else {
             self.config.parent_pin = Some(entry.text());
-            self.set_kids(true);
-            self.toast = Some(("Kids mode on".to_string(), now + 3.0));
+            match purpose {
+                PinFor::Lock(id) => self.lock_app(ctx, id),
+                _ => {
+                    self.set_kids(true);
+                    self.toast = Some(("Kids mode on".to_string(), now + 3.0));
+                }
+            }
             return;
         };
         if now < self.guard.locked_until {
             self.toast = Some(("Too many tries. Wait a minute.".to_string(), now + 4.0));
         } else if entry.text() == pin {
             self.guard = Guard::default();
-            self.set_kids(false);
+            match purpose {
+                PinFor::Kids => self.set_kids(false),
+                PinFor::Open(id) => self.open_unlocked(ctx, &id),
+                PinFor::Lock(id) => self.lock_app(ctx, id),
+                PinFor::Unlock(id) => {
+                    self.config.locked.retain(|l| l != &id);
+                    self.save();
+                    self.toast = Some(("Lock removed".to_string(), now + 3.0));
+                }
+            }
         } else {
             self.guard.wrong += 1;
             if self.guard.wrong >= TRIES {

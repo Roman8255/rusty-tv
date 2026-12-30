@@ -365,3 +365,37 @@ fn a_sent_link_is_listed_and_can_be_closed() {
     tv.app.activate(&ctx);
     assert!(tv.app.running.is_empty());
 }
+
+#[test]
+fn a_locked_app_opens_only_with_the_parent_pin() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    let pin = |tv: &mut Tv, digits: &str| {
+        tv.remote.send(Remote::Text(digits.into())).unwrap();
+        tv.draw();
+        tv.app.activate(&tv.ctx.clone());
+    };
+    let id = "web:youtube".to_string();
+    tv.app.run_action(&ctx, menu::Action::Lock(id.clone()));
+    assert!(tv.sees("Choose a parent PIN"));
+    pin(&mut tv, "1470");
+    assert_eq!(tv.app.config.locked, std::slice::from_ref(&id));
+    assert!(!tv.app.config.kids);
+
+    tv.app.run_action(&ctx, menu::Action::Open(id.clone()));
+    assert!(tv.app.running.is_empty() && tv.sees("Parent PIN"));
+    pin(&mut tv, "0000");
+    assert!(tv.app.running.is_empty());
+    tv.app.run_action(&ctx, menu::Action::Open(id.clone()));
+    pin(&mut tv, "1470");
+    assert_eq!(tv.app.running.len(), 1);
+
+    // Switching back to it asks again.
+    tv.app.open_switcher();
+    tv.app.activate(&ctx);
+    assert!(matches!(tv.app.overlay, Some(Overlay::Pin(_))));
+
+    tv.app.run_action(&ctx, menu::Action::Unlock(id));
+    pin(&mut tv, "1470");
+    assert!(tv.app.config.locked.is_empty());
+}

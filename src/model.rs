@@ -148,6 +148,8 @@ pub struct Config {
     pub others: Vec<Profile>,
     pub kids: bool,
     pub parent_pin: Option<String>,
+    /// App ids that open only after the parent PIN, in every profile.
+    pub locked: Vec<String>,
     pub theme: usize,
 }
 
