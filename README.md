@@ -55,6 +55,8 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 - **Make it yours.** Accent color, interface size, 12/24 h clock, remote port, your own wallpaper sent from the phone.
 - **Fast and light.** Native Rust with [egui](https://github.com/emilk/egui); it redraws only when something changes.
 - **The mouse cursor stays out of the way:** it hides when you use the arrows or leave the trackpad alone.
+- **Open apps switcher** (the Apps button on the phone, or `Tab`): jump between apps, close one, or return to the home screen.
+  Web apps open full screen, each in its own browser profile, so you sign in once inside Rusty TV.
 - **Full screen** with `F` / `F11`, a setting to start that way, or `--fullscreen`.
 
 ## Run

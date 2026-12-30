@@ -10,7 +10,7 @@ trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$home"' EXIT
 mkdir -p "$out"
 export RUSTY_TV_DEMO=1 HOME="$home" XDG_CONFIG_HOME="$home/config" APPDATA="$home/appdata"
 
-for view in home settings search qr wallpaper; do
+for view in home settings search apps qr wallpaper; do
     RUSTY_TV_PORT=8791 RUSTY_TV_SCREENSHOT="$out/$view.png" RUSTY_TV_SCREENSHOT_VIEW="$view" "$app"
     test -s "$out/$view.png"
 done

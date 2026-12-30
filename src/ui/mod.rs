@@ -5,12 +5,14 @@
 mod draw;
 mod focus;
 mod search;
+mod switcher;
 mod wallpaper;
 
 use crate::apps::{self, AppEntry};
 use crate::icons;
 use crate::input::Injector;
 use crate::model::{self, Config, Key, Remote, ServerInfo};
+use crate::running::Process;
 use chrono::Timelike;
 use draw::{black, white, Icon, Qr, ACCENTS, TEXT};
 use eframe::egui::{
@@ -43,6 +45,7 @@ const SETTING_TILES: [(&str, Icon); 10] = [
 enum Overlay {
     Pair,
     Search,
+    Switcher,
     /// `reset` tells which of the two buttons is selected.
     Wallpaper {
         reset: bool,
@@ -170,6 +173,9 @@ pub struct App {
     last_focus: (usize, usize),
     fading: Option<((usize, usize), Glide)>,
     search: search::Search,
+    switcher: switcher::Switcher,
+    /// Apps opened from here that may still be running, newest first.
+    running: Vec<(String, Process)>,
 
     hub_focused: bool,
     injector: Option<Injector>,
@@ -252,6 +258,8 @@ impl App {
             last_focus: (TOP, 0),
             fading: None,
             search: Default::default(),
+            switcher: Default::default(),
+            running: Vec::new(),
             hub_focused: true,
             injector: None,
             gradient: draw::gradient_texture(&ctx),
@@ -274,6 +282,11 @@ impl App {
         app.focus = app.home_focus();
         if app.screenshot.is_some() && view == "search" {
             app.open_search("s");
+        }
+        if app.screenshot.is_some() && view == "apps" {
+            let made_up = ["web:youtube", "web:spotify", "web:voyo"];
+            app.running = made_up.map(|id| (id.to_string(), Process::Demo)).into();
+            app.overlay = Some(Overlay::Switcher);
         }
         if show_settings {
             app.focus.set(SETTINGS, 2);
@@ -320,12 +333,25 @@ impl App {
             return;
         };
         let now = ctx.input(|i| i.time);
-        if let Err(error) = apps::launch(app) {
-            self.toast = Some((format!("Could not open {}: {error}", app.name), now + 5.0));
-            return;
-        }
-        self.toast = Some((format!("Opening {}", app.name), now + 3.0));
         let id = app.id.clone();
+        // An app that is already open comes forward instead of opening twice.
+        self.running.retain_mut(|(_, process)| process.is_running());
+        if self.running.iter().any(|(open, _)| *open == id) {
+            self.raise(ctx, &id);
+        } else {
+            match apps::launch(app) {
+                Ok(process) => {
+                    self.toast = Some((format!("Opening {}", app.name), now + 3.0));
+                    if !matches!(process, Process::Unknown) {
+                        self.running.insert(0, (id.clone(), process));
+                    }
+                }
+                Err(error) => {
+                    self.toast = Some((format!("Could not open {}: {error}", app.name), now + 5.0));
+                    return;
+                }
+            }
+        }
         self.config.recent.retain(|r| r != &id);
         self.config.recent.insert(0, id);
         self.config.recent.truncate(MAX_RECENT);
@@ -337,6 +363,16 @@ impl App {
         self.follow = true;
     }
 
+    fn raise(&mut self, ctx: &Context, id: &str) {
+        let Some((_, process)) = self.running.iter().find(|(open, _)| open == id) else {
+            return;
+        };
+        if let Err(error) = process.raise() {
+            let now = ctx.input(|i| i.time);
+            self.toast = Some((format!("Could not switch to it: {error}"), now + 5.0));
+        }
+    }
+
     fn toggle_fullscreen(&self, ctx: &Context) {
         let now = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!now));
@@ -346,6 +382,10 @@ impl App {
         match self.overlay {
             Some(Overlay::Search) => {
                 self.search_open_pick(ctx);
+                return;
+            }
+            Some(Overlay::Switcher) => {
+                self.switcher_ok(ctx);
                 return;
             }
             Some(Overlay::Wallpaper { reset: true }) => {
@@ -466,6 +506,10 @@ impl App {
             },
             Some(Overlay::Pair) => {}
             Some(Overlay::Search) => self.search_move(matches!(dir, Dir::Down | Dir::Right)),
+            Some(Overlay::Switcher) => self.switcher_step(
+                matches!(dir, Dir::Down | Dir::Right),
+                matches!(dir, Dir::Up | Dir::Down),
+            ),
             None => {
                 self.focus.step(dir, self.lens());
                 self.follow = true;
@@ -489,7 +533,16 @@ impl App {
                 _ => {}
             }
         }
+        if self.overlay == Some(Overlay::Switcher) {
+            match key {
+                Key::Back => return self.switcher_back(),
+                Key::Backspace => return self.switcher_ask_close(),
+                _ => {}
+            }
+        }
         match key {
+            Key::Search => self.open_search(""),
+            Key::Apps => self.open_switcher(),
             Key::Up => self.step(Dir::Up),
             Key::Down => self.step(Dir::Down),
             Key::Left => self.step(Dir::Left),
@@ -497,7 +550,7 @@ impl App {
             Key::Ok | Key::Space => self.activate(ctx),
             Key::Back | Key::Backspace => self.overlay = None,
             Key::Home => self.go_home(),
-            Key::Tab => {}
+            Key::Tab => self.open_switcher(),
         }
     }
 
@@ -527,10 +580,13 @@ impl App {
                     self.inject(ctx, &event);
                 }
                 // Home always brings the hub back, or there would be no way out of an app.
-                Remote::Key(Key::Home) if !self.hub_focused => {
+                Remote::Key(key @ (Key::Home | Key::Search | Key::Apps)) if !self.hub_focused => {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                     self.go_home();
+                    if key != Key::Home {
+                        self.handle_key(ctx, key);
+                    }
                 }
                 Remote::Key(_) | Remote::Text(_) if !self.hub_focused => self.inject(ctx, &event),
                 Remote::Key(key) => {
@@ -644,6 +700,11 @@ impl App {
                 K::ArrowLeft => self.step(Dir::Left),
                 K::ArrowRight => self.step(Dir::Right),
                 K::Enter | K::Space if !repeat => self.activate(ctx),
+                K::Tab if !repeat => self.open_switcher(),
+                K::Escape if self.overlay == Some(Overlay::Switcher) => self.switcher_back(),
+                K::Backspace if self.overlay == Some(Overlay::Switcher) => {
+                    self.switcher_ask_close()
+                }
                 K::Escape | K::Backspace => self.overlay = None,
                 K::F11 | K::F if !repeat => self.toggle_fullscreen(ctx),
                 _ => {}
@@ -871,6 +932,9 @@ impl App {
 
         if self.overlay == Some(Overlay::Search) {
             return self.search_pointer(ctx, l, pos, clicked);
+        }
+        if self.overlay == Some(Overlay::Switcher) {
+            return self.switcher_pointer(ctx, l, pos, clicked);
         }
         if let Some(overlay) = self.overlay {
             let [close, reset] = overlay_buttons(l);
@@ -1292,7 +1356,7 @@ impl App {
         };
         let address = format!("http://{}:{}", self.info.ip, self.info.port);
         match overlay {
-            Overlay::Search => {}
+            Overlay::Search | Overlay::Switcher => {}
             Overlay::Pair => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(
@@ -1423,6 +1487,8 @@ impl eframe::App for App {
         self.paint_top_bar(&ctx, &painter, &layout);
         if self.overlay == Some(Overlay::Search) {
             self.paint_search(&painter, &layout);
+        } else if self.overlay == Some(Overlay::Switcher) {
+            self.paint_switcher(&painter, &layout);
         } else if let Some(overlay) = self.overlay {
             self.paint_overlay(&painter, &layout, overlay);
         }
