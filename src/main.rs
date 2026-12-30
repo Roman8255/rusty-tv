@@ -4,6 +4,7 @@ mod apps;
 mod icons;
 mod input;
 mod model;
+mod running;
 mod server;
 mod ui;
 

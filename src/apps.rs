@@ -2,10 +2,11 @@
 //!
 //! Platform differences use `cfg!` rather than `#[cfg]` so every branch is
 //! type-checked everywhere. Nothing is ever launched through a shell.
+use crate::running::Process;
 use std::collections::HashSet;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 #[derive(Debug, Clone)]
 pub struct AppEntry {
@@ -319,25 +320,53 @@ fn chromium() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn spawn(mut command: Command) -> std::io::Result<()> {
-    let mut child = command
+fn spawn(mut command: Command) -> std::io::Result<Child> {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
-    // Reap the child so it does not linger as a zombie.
+        .spawn()
+}
+
+/// For a helper that only passes the request on: reap it and forget it.
+fn hand_over(command: Command) -> std::io::Result<()> {
+    let mut child = spawn(command)?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }
 
-pub fn launch(app: &AppEntry) -> std::io::Result<()> {
-    let command = match &app.target {
+/// Makes a path usable as a literal in a `pgrep` pattern.
+pub fn escape_regex(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let special = "\\.^$|?*+()[]{}".contains(c);
+            special.then_some('\\').into_iter().chain([c])
+        })
+        .collect()
+}
+
+/// A browser of its own for each web app. Only a fresh browser process obeys
+/// `--start-fullscreen`, and owning it lets Rusty TV close the app again.
+fn web_window(browser: PathBuf, id: &str, url: &str) -> Command {
+    let profile = crate::model::data_dir()
+        .join("browser")
+        .join(id.replace(':', "-"));
+    let mut data = OsString::from("--user-data-dir=");
+    data.push(profile);
+    let mut command = Command::new(browser);
+    command
+        .arg(data)
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
+        .arg("--start-fullscreen")
+        .arg(format!("--app={url}"));
+    command
+}
+
+pub fn launch(app: &AppEntry) -> std::io::Result<Process> {
+    match &app.target {
         Target::Web(url) => match chromium() {
-            Some(browser) => {
-                let mut c = Command::new(browser);
-                c.arg(format!("--app={url}")).arg("--start-fullscreen");
-                c
-            }
+            Some(browser) => spawn(web_window(browser, &app.id, url)).map(Process::Child),
             None => {
                 let mut c = if cfg!(target_os = "macos") {
                     Command::new("open")
@@ -349,13 +378,19 @@ pub fn launch(app: &AppEntry) -> std::io::Result<()> {
                     Command::new("xdg-open")
                 };
                 c.arg(url);
-                c
+                hand_over(c).map(|()| Process::Unknown)
             }
         },
         Target::Path(path) => {
-            let mut c = Command::new(if cfg!(windows) { "explorer" } else { "open" });
+            let mac = !cfg!(windows);
+            let mut c = Command::new(if mac { "open" } else { "explorer" });
             c.arg(path);
-            c
+            hand_over(c)?;
+            Ok(if mac {
+                Process::Bundle(path.clone())
+            } else {
+                Process::Unknown
+            })
         }
         Target::Exec(argv) => {
             let Some((program, args)) = argv.split_first() else {
@@ -363,10 +398,9 @@ pub fn launch(app: &AppEntry) -> std::io::Result<()> {
             };
             let mut c = Command::new(program);
             c.args(args);
-            c
+            spawn(c).map(Process::Child)
         }
-    };
-    spawn(command)
+    }
 }
 
 #[cfg(test)]
@@ -397,5 +431,10 @@ mod tests {
             assert!(parse_desktop(&text).is_none(), "{flag}");
         }
         assert!(parse_desktop("[Desktop Entry]\nType=Link\nName=A\nExec=a\n").is_none());
+    }
+
+    #[test]
+    fn regex_characters_in_paths_are_escaped() {
+        assert_eq!(escape_regex("/A (1).app"), "/A \\(1\\)\\.app");
     }
 }
