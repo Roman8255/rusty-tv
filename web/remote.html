@@ -27,6 +27,8 @@
   #status.live::before { background:var(--ok) }
   main { flex:1; min-height:0 }
   section { height:100%; display:flex; flex-direction:column; gap:12px }
+  #more { overflow-y:auto }
+  .card { display:flex; flex-direction:column; gap:8px }
   .row { display:flex; gap:12px }
   .row > * { flex:1 }
   .media button { min-height:46px }
@@ -103,7 +105,7 @@
         <button data-key="playpause" aria-label="Play or pause">&#9199;&#xFE0E;</button>
         <button data-key="next" aria-label="Next">&#9197;&#xFE0E;</button>
       </div>
-      <div class="row"><button data-full>Fullscreen</button></div>
+      <div class="row"><button data-key="menu">Options</button><button data-full>Fullscreen</button></div>
     </section>
 
     <section id="trackpad" hidden>
@@ -122,6 +124,19 @@
       <p class="msg">Text appears on the TV as you type.</p>
     </section>
 
+    <section id="more" hidden>
+      <form class="card" data-send="open">
+        <input name="url" type="text" inputmode="url" placeholder="Link to show on the TV" aria-label="Link" autocapitalize="none" required>
+        <button class="primary">Open on TV</button>
+      </form>
+      <form class="card" data-send="addapp">
+        <input name="name" type="text" maxlength="40" placeholder="App name" aria-label="App name" required>
+        <input name="url" type="text" inputmode="url" placeholder="https://..." aria-label="App address" autocapitalize="none" required>
+        <button class="primary">Add web app</button>
+      </form>
+      <div class="msg" id="moremsg"></div>
+    </section>
+
     <section id="wallpaper" hidden>
       <label class="filebtn">Choose a picture<input id="file" type="file" accept="image/*" hidden></label>
       <img id="preview" alt="Selected wallpaper" hidden>
@@ -134,6 +149,7 @@
     <button data-tab="trackpad">Trackpad</button>
     <button data-tab="keyboard">Keyboard</button>
     <button data-tab="wallpaper">Wallpaper</button>
+    <button data-tab="more">More</button>
   </nav>
 </div>
 
@@ -359,7 +375,24 @@ surface($("hstrip"), "h");
 // No page zoom or rubber-banding.
 for (const type of ["gesturestart", "dblclick", "contextmenu"])
   document.addEventListener(type, e => e.preventDefault());
-document.addEventListener("touchmove", e => e.preventDefault(), { passive: false });
+document.addEventListener("touchmove", e => { if (!e.target.closest("#more")) e.preventDefault(); }, { passive: false });
+
+// ---------- more ----------
+function moremsg(text, kind) {
+  $("moremsg").textContent = text;
+  $("moremsg").className = "msg " + (kind || "");
+}
+
+all("form[data-send]").forEach(form => form.addEventListener("submit", e => {
+  e.preventDefault();
+  if (!ready) return moremsg("Not connected.", "bad");
+  const msg = { t: form.dataset.send };
+  for (const [key, value] of new FormData(form)) msg[key] = value;
+  send(msg);
+  form.reset();
+  document.activeElement.blur();
+  moremsg("Sent to the TV.", "good");
+}));
 
 // ---------- keyboard ----------
 // An invisible character stays in the field so Backspace on "empty" is noticed.

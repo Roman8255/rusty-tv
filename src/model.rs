@@ -26,6 +26,8 @@ pub enum Key {
     Search,
     /// Open the list of running apps.
     Apps,
+    /// Open the options of the selected app.
+    Menu,
     VolumeUp,
     VolumeDown,
     Mute,
@@ -72,6 +74,12 @@ pub enum Remote {
         dy: f32,
     },
     ToggleFullscreen,
+    AddApp {
+        name: String,
+        url: String,
+    },
+    /// Show a web page on the TV.
+    OpenLink(String),
     /// A new wallpaper was uploaded and saved at this path.
     Wallpaper(PathBuf),
 }
@@ -115,6 +123,18 @@ pub struct Config {
     pub start_fullscreen: bool,
     /// Port of the web remote; 0 means `DEFAULT_PORT`.
     pub port: u16,
+    /// App ids shown first, in this order.
+    pub favorites: Vec<String>,
+    /// App ids left off the home screen.
+    pub hidden: Vec<String>,
+    /// Web apps added from the phone.
+    pub web_apps: Vec<WebApp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebApp {
+    pub name: String,
+    pub url: String,
 }
 
 /// Interface sizes offered in Settings, in percent.

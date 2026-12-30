@@ -20,11 +20,32 @@ pub struct AppEntry {
 
 #[derive(Debug, Clone)]
 pub enum Target {
-    Web(&'static str),
+    Web(String),
     /// A macOS `.app` bundle or a Windows `.lnk` shortcut.
     Path(PathBuf),
     /// Program and arguments from a Linux `.desktop` file.
     Exec(Vec<String>),
+}
+
+/// Id prefix of web apps the user added.
+pub const CUSTOM: &str = "custom:";
+
+/// Stable for an address and safe as a folder name.
+pub fn custom_id(url: &str) -> String {
+    // FNV-1a.
+    let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{CUSTOM}{hash:016x}")
+}
+
+pub fn web(name: &str, url: &str) -> AppEntry {
+    AppEntry {
+        id: custom_id(url),
+        name: name.to_string(),
+        target: Target::Web(url.to_string()),
+        icon: None,
+    }
 }
 
 pub fn builtin() -> Vec<AppEntry> {
@@ -38,7 +59,7 @@ pub fn builtin() -> Vec<AppEntry> {
     .map(|(id, name, url)| AppEntry {
         id: format!("web:{id}"),
         name: name.to_string(),
-        target: Target::Web(url),
+        target: Target::Web(url.to_string()),
         icon: None,
     })
     .collect()

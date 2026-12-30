@@ -1,0 +1,160 @@
+//! Which apps are on the home screen and in what order.
+use super::menu::{Action, Menu};
+use super::App;
+use crate::apps::{self, AppEntry};
+use eframe::egui::Context;
+
+/// Positions in `apps` of what is shown: favourites first, in their own order.
+fn arrange(apps: &[AppEntry], favorites: &[String], hidden: &[String]) -> Vec<usize> {
+    let shown = |i: &usize| !hidden.contains(&apps[*i].id);
+    let first = favorites
+        .iter()
+        .filter_map(|id| apps.iter().position(|a| &a.id == id))
+        .filter(shown);
+    let rest = (0..apps.len())
+        .filter(|&i| !favorites.contains(&apps[i].id))
+        .filter(shown);
+    first.chain(rest).collect()
+}
+
+impl App {
+    /// Rebuilds what the rows show. Unknown ids are kept in the settings: the
+    /// scan may still be running.
+    pub(super) fn refresh_apps(&mut self) {
+        self.listed = arrange(&self.apps, &self.config.favorites, &self.config.hidden);
+        self.recent.clear();
+        if !self.config.hide_recent {
+            let listed = &self.listed;
+            let apps = &self.apps;
+            self.recent = self
+                .config
+                .recent
+                .iter()
+                .filter_map(|id| apps.iter().position(|a| &a.id == id))
+                .filter(|i| listed.contains(i))
+                .collect();
+        }
+    }
+
+    /// The menu of one app: favourite, move, hide, remove.
+    pub(super) fn open_app_menu(&mut self, index: usize) {
+        let Some(app) = self.apps.get(index) else {
+            return;
+        };
+        let id = app.id.clone();
+        let favorite = self.config.favorites.contains(&id);
+        let mut menu = Menu::new(&app.name)
+            .item("Open", Action::Open(id.clone()))
+            .item(
+                if favorite {
+                    "Remove from favourites"
+                } else {
+                    "Add to favourites"
+                },
+                Action::Favorite(id.clone()),
+            );
+        if favorite {
+            menu = menu
+                .item("Move left", Action::MoveEarlier(id.clone()))
+                .item("Move right", Action::MoveLater(id.clone()));
+        }
+        menu = menu.item("Hide", Action::Hide(id.clone()));
+        if id.starts_with(apps::CUSTOM) {
+            menu = menu.item("Remove this web app", Action::Remove(id));
+        }
+        self.open_menu(menu.item("Cancel", Action::Close));
+    }
+
+    pub(super) fn open_library(&mut self) {
+        let hidden = self.config.hidden.len();
+        let menu = Menu::new("Apps")
+            .info("Right-click an app, press M, or use Options on the phone")
+            .info("to favourite, move or hide it. Add web apps in the phone's More tab.")
+            .item(format!("Show hidden apps ({hidden})"), Action::ShowHidden)
+            .item("Close", Action::Close);
+        self.open_menu(menu);
+    }
+
+    pub(super) fn run_action(&mut self, ctx: &Context, action: Action) {
+        let config = &mut self.config;
+        match action {
+            Action::Close => return,
+            Action::Open(id) => {
+                if let Some(index) = self.apps.iter().position(|a| a.id == id) {
+                    self.launch(ctx, index);
+                }
+                return;
+            }
+            Action::Favorite(id) => {
+                if config.favorites.contains(&id) {
+                    config.favorites.retain(|f| f != &id);
+                } else {
+                    config.favorites.push(id);
+                }
+            }
+            Action::MoveEarlier(id) | Action::MoveLater(id) if !config.favorites.contains(&id) => {}
+            Action::MoveEarlier(id) => {
+                if let Some(at) = config.favorites.iter().position(|f| f == &id) {
+                    config.favorites.swap(at, at.saturating_sub(1));
+                }
+            }
+            Action::MoveLater(id) => {
+                if let Some(at) = config.favorites.iter().position(|f| f == &id) {
+                    let last = config.favorites.len() - 1;
+                    config.favorites.swap(at, (at + 1).min(last));
+                }
+            }
+            Action::Hide(id) => config.hidden.push(id),
+            Action::ShowHidden => config.hidden.clear(),
+            Action::Remove(id) => {
+                config.web_apps.retain(|w| apps::custom_id(&w.url) != id);
+                config.favorites.retain(|f| f != &id);
+                config.hidden.retain(|f| f != &id);
+                config.recent.retain(|f| f != &id);
+                self.apps.retain(|a| a.id != id);
+            }
+        }
+        self.save();
+        self.refresh_apps();
+        self.follow = true;
+    }
+
+    /// An app added from the phone. The server has checked name and address.
+    pub(super) fn add_web_app(&mut self, ctx: &Context, name: String, url: String) {
+        let id = apps::custom_id(&url);
+        let now = ctx.input(|i| i.time);
+        if self.apps.iter().any(|a| a.id == id) {
+            self.toast = Some(("That app is already there".to_string(), now + 3.0));
+            return;
+        }
+        let app = apps::web(&name, &url);
+        // After the built-in and the earlier added web apps.
+        let at = self
+            .apps
+            .iter()
+            .take_while(|a| a.id.starts_with("web:") || a.id.starts_with(apps::CUSTOM))
+            .count();
+        self.apps.insert(at, app);
+        self.config.web_apps.push(crate::model::WebApp {
+            name: name.clone(),
+            url,
+        });
+        self.save();
+        self.refresh_apps();
+        self.toast = Some((format!("Added {name}"), now + 3.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favourites_lead_and_hidden_apps_are_left_out() {
+        let apps = apps::builtin();
+        let ids = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let order = arrange(&apps, &ids(&["web:voyo", "gone"]), &ids(&["web:spotify"]));
+        let names: Vec<&str> = order.iter().map(|&i| apps[i].name.as_str()).collect();
+        assert_eq!(names, ["Voyo", "YouTube", "Netflix"]);
+    }
+}

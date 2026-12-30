@@ -100,3 +100,33 @@ fn every_setting_is_drawn() {
         assert!(tv.sees(&label), "{label} is not on screen");
     }
 }
+
+#[test]
+fn web_apps_can_be_added_favourited_hidden_and_removed() {
+    let mut tv = Tv::new();
+    let add = Remote::AddApp {
+        name: "Stream".into(),
+        url: "https://stream.example".into(),
+    };
+    tv.remote.send(add).unwrap();
+    assert!(tv.sees("Stream"));
+    let id = crate::apps::custom_id("https://stream.example");
+    let index = tv.app.apps.iter().position(|a| a.id == id).unwrap();
+
+    tv.app.open_app_menu(index);
+    assert!(tv.sees("Add to favourites"));
+    tv.app.menu.pick = 1;
+    tv.app.activate(&tv.ctx.clone());
+    assert_eq!(tv.app.listed[0], index);
+
+    let ctx = tv.ctx.clone();
+    tv.app.run_action(&ctx, menu::Action::Hide(id.clone()));
+    assert!(!tv.app.listed.contains(&index));
+    tv.press_setting("Apps");
+    assert!(tv.sees("Show hidden apps (1)"));
+    tv.app.activate(&ctx);
+    assert!(tv.app.listed.contains(&index));
+
+    tv.app.run_action(&ctx, menu::Action::Remove(id.clone()));
+    assert!(tv.app.apps.iter().all(|a| a.id != id));
+}

@@ -4,6 +4,8 @@
 //! focus never competes with the TV-style selection.
 mod draw;
 mod focus;
+mod library;
+mod menu;
 mod search;
 mod switcher;
 mod wallpaper;
@@ -19,6 +21,7 @@ use eframe::egui::{
     self, pos2, vec2, Align2, Color32, ColorImage, Context, Rect, TextureHandle, ViewportCommand,
 };
 use focus::{Dir, Focus, APPS, RECENT, ROWS, SETTINGS, TOP};
+use menu::Menu;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -41,6 +44,7 @@ enum Tile {
     Animations,
     Port,
     Fullscreen,
+    Apps,
     Quit,
 }
 
@@ -55,6 +59,7 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::Animations, "Animations", Icon::Motion),
     (Tile::Port, "Port", Icon::Remote),
     (Tile::Fullscreen, "Full screen", Icon::Fullscreen),
+    (Tile::Apps, "Apps", Icon::Recent),
     (Tile::Quit, "Quit", Icon::Power),
 ];
 
@@ -66,6 +71,7 @@ enum Overlay {
     },
     Search,
     Switcher,
+    Menu,
     /// `reset` tells which of the two buttons is selected.
     Wallpaper {
         reset: bool,
@@ -181,6 +187,9 @@ pub struct App {
     apps: Vec<AppEntry>,
     /// Indices into `apps` of the recently launched ones.
     recent: Vec<usize>,
+    /// Positions in `apps` of the "All apps" row.
+    listed: Vec<usize>,
+    menu: Menu,
     scan: Option<Receiver<Vec<AppEntry>>>,
 
     focus: Focus,
@@ -272,8 +281,13 @@ impl App {
 
         let mut app = App {
             remote: rx,
-            apps: apps::builtin(),
+            apps: apps::builtin()
+                .into_iter()
+                .chain(config.web_apps.iter().map(|w| apps::web(&w.name, &w.url)))
+                .collect(),
             recent: Vec::new(),
+            listed: Vec::new(),
+            menu: Menu::default(),
             scan: Some(scan),
             focus: Focus::new([1, 0, 1, TILES.len()]),
             overlay,
@@ -307,7 +321,7 @@ impl App {
             icon_rx: Some(icon_rx),
             wheel: None,
         };
-        app.refresh_recent();
+        app.refresh_apps();
         app.focus = app.home_focus();
         if app.screenshot.is_some() && view == "search" {
             app.open_search("s");
@@ -331,7 +345,7 @@ impl App {
             self.recent.len().max(1)
         };
         // The top bar holds the search and the address buttons.
-        [2, recent, self.apps.len(), TILES.len()]
+        [2, recent, self.listed.len(), TILES.len()]
     }
 
     /// The first real app: the placeholder is not where anyone wants to start.
@@ -341,20 +355,6 @@ impl App {
             focus.row = APPS;
         }
         focus
-    }
-
-    /// Unknown ids are only hidden, not forgotten: the scan may still be running.
-    fn refresh_recent(&mut self) {
-        if self.config.hide_recent {
-            self.recent.clear();
-            return;
-        }
-        self.recent = self
-            .config
-            .recent
-            .iter()
-            .filter_map(|id| self.apps.iter().position(|a| &a.id == id))
-            .collect();
     }
 
     fn launch(&mut self, ctx: &Context, index: usize) {
@@ -390,12 +390,37 @@ impl App {
         self.config.recent.retain(|r| r != &id);
         self.config.recent.insert(0, id);
         self.config.recent.truncate(MAX_RECENT);
-        self.config.save();
-        self.refresh_recent();
+        self.save();
+        self.refresh_apps();
         if self.focus.row == RECENT {
             self.focus.set(RECENT, 0);
         }
         self.follow = true;
+    }
+
+    /// A page sent from the phone, in a window of its own.
+    fn open_link(&mut self, ctx: &Context, url: String) {
+        let now = ctx.input(|i| i.time);
+        let link = apps::AppEntry {
+            id: "web:link".into(),
+            ..apps::web("Link", &url)
+        };
+        // Tests must never open anything.
+        let opened = if cfg!(test) {
+            Ok(Process::Demo)
+        } else {
+            apps::launch(&link)
+        };
+        self.toast = Some(match opened {
+            Ok(process) => {
+                self.running.retain(|(id, _)| *id != link.id);
+                if !matches!(process, Process::Unknown) {
+                    self.running.insert(0, (link.id, process));
+                }
+                ("Opening the link".to_string(), now + 3.0)
+            }
+            Err(error) => (format!("Could not open it: {error}"), now + 5.0),
+        });
     }
 
     fn raise(&mut self, ctx: &Context, id: &str) {
@@ -421,6 +446,10 @@ impl App {
             }
             Some(Overlay::Switcher) => {
                 self.switcher_ok(ctx);
+                return;
+            }
+            Some(Overlay::Menu) => {
+                self.menu_ok(ctx);
                 return;
             }
             Some(Overlay::Pair { change: true }) => {
@@ -453,7 +482,11 @@ impl App {
                     self.follow = true;
                 }
             }
-            APPS => self.launch(ctx, col),
+            APPS => {
+                if let Some(&index) = self.listed.get(col) {
+                    self.launch(ctx, index);
+                }
+            }
             SETTINGS => self.open_tile(ctx, TILES[col].0),
             _ => {}
         }
@@ -473,6 +506,7 @@ impl App {
             }
             Tile::Port => return self.change_port(ctx),
             Tile::Fullscreen => return self.toggle_fullscreen(ctx),
+            Tile::Apps => return self.open_library(),
             Tile::Quit => return ctx.send_viewport_cmd(ViewportCommand::Close),
             Tile::Accent => config.accent = (config.accent + 1) % ACCENTS.len(),
             Tile::Size => {
@@ -486,15 +520,38 @@ impl App {
             }
             Tile::RecentRow => {
                 config.hide_recent = !config.hide_recent;
-                self.refresh_recent();
+                self.refresh_apps();
             }
             Tile::StartFullscreen => config.start_fullscreen = !config.start_fullscreen,
             Tile::Animations => config.no_animations = !config.no_animations,
         }
+        self.save();
+        self.follow = true;
+    }
+
+    fn save(&self) {
+        // Demo and test runs leave the real settings alone.
         if !model::demo() {
             self.config.save();
         }
-        self.follow = true;
+    }
+
+    /// The app under the selection, if one of the app rows has it.
+    fn selected_app(&self) -> Option<usize> {
+        let col = self.focus.col();
+        match self.focus.row {
+            RECENT => self.recent.get(col).copied(),
+            APPS => self.listed.get(col).copied(),
+            _ => None,
+        }
+    }
+
+    fn options(&mut self) {
+        if self.overlay.is_none() {
+            if let Some(index) = self.selected_app() {
+                self.open_app_menu(index);
+            }
+        }
     }
 
     /// Moves the remote to the next offered port. A busy port falls through to a
@@ -581,6 +638,7 @@ impl App {
                 _ => {}
             },
             Some(Overlay::Search) => self.search_move(matches!(dir, Dir::Down | Dir::Right)),
+            Some(Overlay::Menu) => self.menu_move(matches!(dir, Dir::Down | Dir::Right)),
             Some(Overlay::Switcher) => self.switcher_step(
                 matches!(dir, Dir::Down | Dir::Right),
                 matches!(dir, Dir::Up | Dir::Down),
@@ -618,6 +676,7 @@ impl App {
         match key {
             Key::Search => self.open_search(""),
             Key::Apps => self.open_switcher(),
+            Key::Menu => self.options(),
             Key::Up => self.step(Dir::Up),
             Key::Down => self.step(Dir::Down),
             Key::Left => self.step(Dir::Left),
@@ -685,6 +744,8 @@ impl App {
                     Some(_) => {}
                 },
                 Remote::ToggleFullscreen => self.toggle_fullscreen(ctx),
+                Remote::AddApp { name, url } => self.add_web_app(ctx, name, url),
+                Remote::OpenLink(url) => self.open_link(ctx, url),
                 Remote::Wallpaper(path) => {
                     self.loading = Some(wallpaper::load(path.clone(), ctx.clone()));
                     self.config.wallpaper = Some(path);
@@ -708,7 +769,7 @@ impl App {
         if let Some(found) = self.scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.scan = None;
             self.apps.extend(found);
-            self.refresh_recent();
+            self.refresh_apps();
             // Start on the recent row if the scan is what made it appear.
             if self.focus.row == APPS && self.focus.col() == 0 && !self.recent.is_empty() {
                 self.focus.set(RECENT, 0);
@@ -786,6 +847,7 @@ impl App {
                 K::ArrowRight => self.step(Dir::Right),
                 K::Enter | K::Space if !repeat => self.activate(ctx),
                 K::Tab if !repeat => self.open_switcher(),
+                K::M if !repeat => self.options(),
                 K::Escape if self.overlay == Some(Overlay::Switcher) => self.switcher_back(),
                 K::Backspace if self.overlay == Some(Overlay::Switcher) => {
                     self.switcher_ask_close()
@@ -1000,6 +1062,7 @@ impl App {
         match self.overlay {
             Some(Overlay::Search) => self.search_slot() as f32,
             Some(Overlay::Switcher) => self.switcher_slot() as f32,
+            Some(Overlay::Menu) => self.menu_slot() as f32,
             _ => self.pick.now,
         }
     }
@@ -1019,6 +1082,7 @@ impl App {
         match overlay {
             Overlay::Search => self.paint_search(&p, &l),
             Overlay::Switcher => self.paint_switcher(&p, &l),
+            Overlay::Menu => self.paint_menu(&p, &l),
             other => self.paint_overlay(&p, &l, other),
         }
     }
@@ -1060,7 +1124,8 @@ impl App {
         let Some(pos) = pos else {
             return;
         };
-        if !moved && !clicked {
+        let right = ctx.input(|i| i.pointer.secondary_clicked());
+        if !moved && !clicked && !right {
             return;
         }
 
@@ -1069,6 +1134,9 @@ impl App {
         }
         if self.overlay == Some(Overlay::Switcher) {
             return self.switcher_pointer(ctx, l, pos, clicked);
+        }
+        if self.overlay == Some(Overlay::Menu) {
+            return self.menu_pointer(ctx, l, pos, clicked);
         }
         if let Some(overlay) = self.overlay {
             let [close, other] = overlay_buttons(l);
@@ -1109,7 +1177,9 @@ impl App {
         if let Some((row, col)) = hit {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             self.focus.set(row, col);
-            if clicked {
+            if right {
+                self.options();
+            } else if clicked {
                 self.follow = true;
                 self.activate(ctx);
             }
@@ -1291,7 +1361,11 @@ impl App {
             }
             self.setting_label(col)
         } else {
-            let index = if row == RECENT { self.recent[col] } else { col };
+            let index = if row == RECENT {
+                self.recent[col]
+            } else {
+                self.listed[col]
+            };
             let app = &self.apps[index];
             let brand = brand(&app.id);
             let picture = self.icons.get(&app.id);
@@ -1324,6 +1398,10 @@ impl App {
                     white(235),
                     rect.width(),
                 );
+            }
+            if self.config.favorites.contains(&app.id) {
+                let at = rect.right_top() + vec2(-18.0, 18.0) * s;
+                p.circle_filled(at, 7.0 * s, self.accent());
             }
             app.name.clone()
         };
@@ -1491,7 +1569,7 @@ impl App {
         };
         let address = format!("http://{}:{}", self.info.ip, self.info.port);
         match overlay {
-            Overlay::Search | Overlay::Switcher => {}
+            Overlay::Search | Overlay::Switcher | Overlay::Menu => {}
             Overlay::Pair { change } => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(

@@ -782,6 +782,7 @@ fn parse_command(text: &str) -> Option<Command> {
             "space" => Key::Space,
             "search" => Key::Search,
             "apps" => Key::Apps,
+            "menu" => Key::Menu,
             "volup" => Key::VolumeUp,
             "voldown" => Key::VolumeDown,
             "mute" => Key::Mute,
@@ -817,9 +818,47 @@ fn parse_command(text: &str) -> Option<Command> {
             _ => return None,
         }),
         "full" => Remote::ToggleFullscreen,
+        "addapp" => {
+            let name: String = v
+                .get("name")?
+                .as_str()?
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(40)
+                .collect();
+            if name.is_empty() {
+                return None;
+            }
+            Remote::AddApp {
+                name,
+                url: web_address(v.get("url")?.as_str()?)?,
+            }
+        }
+        "open" => Remote::OpenLink(web_address(v.get("url")?.as_str()?)?),
         _ => return None,
     };
     Some(Command::Event(event))
+}
+
+/// Only ordinary web pages: nothing that reads files or runs scripts.
+fn web_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") {
+        &text[8..]
+    } else if lower.starts_with("http://") {
+        &text[7..]
+    } else if !text.contains("://") && !text.contains(':') && text.contains('.') {
+        return web_address(&format!("https://{text}"));
+    } else {
+        return None;
+    };
+    let plain = !rest.is_empty()
+        && !rest.starts_with('/')
+        && text.len() <= 1000
+        && !text.chars().any(|c| c.is_control() || c.is_whitespace());
+    plain.then(|| text.to_string())
 }
 
 fn websocket(mut conn: Timed, req: Request, shared: &Shared) {
@@ -907,6 +946,27 @@ fn websocket(mut conn: Timed, req: Request, shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_addresses_are_accepted() {
+        assert_eq!(
+            web_address(" example.com/a ").as_deref(),
+            Some("https://example.com/a")
+        );
+        assert_eq!(
+            web_address("HTTP://x.test").as_deref(),
+            Some("HTTP://x.test")
+        );
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "a b.com",
+            "-flag",
+        ] {
+            assert_eq!(web_address(bad), None, "{bad}");
+        }
+    }
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{channel, Receiver};
     use tungstenite::client::IntoClientRequest;

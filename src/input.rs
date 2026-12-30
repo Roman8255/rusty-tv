@@ -68,7 +68,10 @@ impl Injector {
                 }
             }
             // Handled by the TV UI itself.
-            Remote::ToggleFullscreen | Remote::Wallpaper(_) => {}
+            Remote::ToggleFullscreen
+            | Remote::AddApp { .. }
+            | Remote::OpenLink(_)
+            | Remote::Wallpaper(_) => {}
         }
     }
 }
@@ -91,7 +94,7 @@ fn system_key(key: Key) -> Option<enigo::Key> {
         Key::NextTrack => enigo::Key::MediaNextTrack,
         Key::PrevTrack => enigo::Key::MediaPrevTrack,
         // "Home" means the TV home screen, not the text-cursor key.
-        Key::Home | Key::Search | Key::Apps => return None,
+        Key::Home | Key::Search | Key::Apps | Key::Menu => return None,
     })
 }
 

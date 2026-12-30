@@ -64,7 +64,7 @@ impl App {
     /// Apps first, then settings. An empty query lists everything.
     pub(super) fn hits(&self) -> Vec<Hit> {
         let query = &self.search.query;
-        let apps = self.apps.iter().enumerate();
+        let apps = self.listed.iter().map(|&i| (i, &self.apps[i]));
         let apps = apps
             .filter(|(_, app)| matches(&app.name, query))
             .map(|(i, _)| Hit::App(i));
