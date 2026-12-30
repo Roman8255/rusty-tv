@@ -140,6 +140,7 @@ pub enum Icon {
     Clock,
     Recent,
     Start,
+    Search,
     // Brand marks for the built-in web apps.
     YouTube,
     Spotify,
@@ -149,13 +150,22 @@ pub enum Icon {
 
 /// Icons are drawn as shapes so they never depend on font glyphs.
 pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon) {
+    icon_in(p, c, size, kind, TEXT);
+}
+
+/// Like `icon`, with the line colour of the simple symbols.
+pub fn icon_in(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32) {
     let h = size * 0.5;
     let width = (size * 0.075).max(1.5);
-    let stroke = Stroke::new(width, TEXT);
+    let stroke = Stroke::new(width, color);
     let line = |a: (f32, f32), b: (f32, f32)| {
         p.line_segment([c + vec2(a.0, a.1) * h, c + vec2(b.0, b.1) * h], stroke);
     };
     match kind {
+        Icon::Search => {
+            p.circle_stroke(c - vec2(h, h) * 0.18, h * 0.66, stroke);
+            line((0.3, 0.3), (0.85, 0.85));
+        }
         Icon::YouTube => {
             let body = Rect::from_center_size(c, vec2(size * 1.14, size * 0.8));
             fill(p, body, size * 0.22, Color32::from_rgb(255, 0, 0));

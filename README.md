@@ -35,9 +35,13 @@ CI **builds** every one of these; most have not yet been tried on real hardware.
 
 CI draws these again, from made-up demo data, after every change on `main` that can alter them.
 
-| Settings | Pair a phone |
+| Settings | Search |
 | --- | --- |
-| ![Settings row](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/settings.png) | ![QR code pairing](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/qr.png) |
+| ![Settings row](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/settings.png) | ![Search](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/search.png) |
+
+| Pair a phone | Wallpaper |
+| --- | --- |
+| ![QR code pairing](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/qr.png) | ![Wallpaper](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/wallpaper.png) |
 
 | Remote | Trackpad | Keyboard |
 | :---: | :---: | :---: |
@@ -46,6 +50,7 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 ## What it does
 
 - **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.
+- **Search** apps and settings from the top bar; typing on the phone starts it right away.
 - **Phone remote in the browser.** Scan the QR code: arrows, trackpad with scrolling, live keyboard.
 - **Make it yours.** Accent color, interface size, 12/24 h clock, remote port, your own wallpaper sent from the phone.
 - **Fast and light.** Native Rust with [egui](https://github.com/emilk/egui); it redraws only when something changes.

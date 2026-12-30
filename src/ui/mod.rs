@@ -4,6 +4,7 @@
 //! focus never competes with the TV-style selection.
 mod draw;
 mod focus;
+mod search;
 mod wallpaper;
 
 use crate::apps::{self, AppEntry};
@@ -41,6 +42,7 @@ const SETTING_TILES: [(&str, Icon); 10] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Overlay {
     Pair,
+    Search,
     /// `reset` tells which of the two buttons is selected.
     Wallpaper {
         reset: bool,
@@ -164,7 +166,7 @@ pub struct App {
     grow: Glide,
     last_focus: (usize, usize),
     fading: Option<((usize, usize), Glide)>,
-    typed: (String, f64),
+    search: search::Search,
 
     hub_focused: bool,
     injector: Option<Injector>,
@@ -244,7 +246,7 @@ impl App {
             grow: Glide::default(),
             last_focus: (TOP, 0),
             fading: None,
-            typed: (String::new(), 0.0),
+            search: Default::default(),
             hub_focused: true,
             injector: None,
             gradient: draw::gradient_texture(&ctx),
@@ -264,6 +266,9 @@ impl App {
         };
         app.refresh_recent();
         app.focus = app.home_focus();
+        if app.screenshot.is_some() && view == "search" {
+            app.open_search("s");
+        }
         if show_settings {
             app.focus.set(SETTINGS, 2);
         }
@@ -277,7 +282,8 @@ impl App {
         } else {
             self.recent.len().max(1)
         };
-        [1, recent, self.apps.len(), SETTING_TILES.len()]
+        // The top bar holds the search and the address buttons.
+        [2, recent, self.apps.len(), SETTING_TILES.len()]
     }
 
     /// The first real app: the placeholder is not where anyone wants to start.
@@ -332,6 +338,10 @@ impl App {
 
     fn activate(&mut self, ctx: &Context) {
         match self.overlay {
+            Some(Overlay::Search) => {
+                self.search_open_pick(ctx);
+                return;
+            }
             Some(Overlay::Wallpaper { reset: true }) => {
                 self.loading = None;
                 self.wallpaper = None;
@@ -348,6 +358,7 @@ impl App {
         }
         let col = self.focus.col();
         match self.focus.row {
+            TOP if col == 0 => self.open_search(""),
             TOP => self.overlay = Some(Overlay::Pair),
             RECENT => {
                 if let Some(&index) = self.recent.get(col) {
@@ -448,6 +459,7 @@ impl App {
                 _ => {}
             },
             Some(Overlay::Pair) => {}
+            Some(Overlay::Search) => self.search_move(matches!(dir, Dir::Down | Dir::Right)),
             None => {
                 self.focus.step(dir, self.lens());
                 self.follow = true;
@@ -463,28 +475,14 @@ impl App {
         self.follow = true;
     }
 
-    /// Typing on the phone jumps to the app whose name starts with the text.
-    fn type_ahead(&mut self, ctx: &Context, text: &str) {
-        if self.overlay.is_some() {
-            return;
-        }
-        let now = ctx.input(|i| i.time);
-        if now - self.typed.1 > 1.5 {
-            self.typed.0.clear();
-        }
-        self.typed.0.push_str(&text.to_lowercase());
-        self.typed.1 = now;
-        let found = self
-            .apps
-            .iter()
-            .position(|a| a.name.to_lowercase().starts_with(&self.typed.0));
-        if let Some(col) = found {
-            self.focus.set(APPS, col);
-            self.follow = true;
-        }
-    }
-
     fn handle_key(&mut self, ctx: &Context, key: Key) {
+        if self.overlay == Some(Overlay::Search) {
+            match key {
+                Key::Backspace => return self.search_erase(),
+                Key::Space => return self.search_type(" "),
+                _ => {}
+            }
+        }
         match key {
             Key::Up => self.step(Dir::Up),
             Key::Down => self.step(Dir::Down),
@@ -530,7 +528,12 @@ impl App {
                 }
                 Remote::Key(_) | Remote::Text(_) if !self.hub_focused => self.inject(ctx, &event),
                 Remote::Key(key) => self.handle_key(ctx, key),
-                Remote::Text(text) => self.type_ahead(ctx, &text),
+                // Typing on the phone searches right away.
+                Remote::Text(text) => match self.overlay {
+                    Some(Overlay::Search) => self.search_type(&text),
+                    None => self.open_search(&text),
+                    Some(_) => {}
+                },
                 Remote::ToggleFullscreen => self.toggle_fullscreen(ctx),
                 Remote::Wallpaper(path) => {
                     self.loading = Some(wallpaper::load(path.clone(), ctx.clone()));
@@ -579,6 +582,21 @@ impl App {
 
     fn keyboard(&mut self, ctx: &Context) {
         use egui::Key as K;
+        let searching = self.overlay == Some(Overlay::Search);
+        if searching {
+            let typed: String = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            if !typed.is_empty() {
+                self.search_type(&typed);
+            }
+        }
         let pressed: Vec<(K, bool)> = ctx.input(|i| {
             i.events
                 .iter()
@@ -595,6 +613,19 @@ impl App {
                 .collect()
         });
         for (key, repeat) in pressed {
+            // Letters and Space are text here, not shortcuts.
+            if searching {
+                match key {
+                    K::ArrowUp => self.search_move(false),
+                    K::ArrowDown => self.search_move(true),
+                    K::Enter if !repeat => self.search_open_pick(ctx),
+                    K::Backspace => self.search_erase(),
+                    K::Escape => self.overlay = None,
+                    K::F11 if !repeat => self.toggle_fullscreen(ctx),
+                    _ => {}
+                }
+                continue;
+            }
             match key {
                 K::ArrowUp => self.step(Dir::Up),
                 K::ArrowDown => self.step(Dir::Down),
@@ -621,6 +652,47 @@ impl App {
             pos2(right - self.address_width, l.screen.top() + 30.0 * l.s),
             vec2(self.address_width, 48.0 * l.s),
         )
+    }
+
+    /// The search button, left of the address.
+    fn search_rect(&self, l: &Layout) -> Rect {
+        let address = self.address_rect(l);
+        let width = 136.0 * l.s;
+        Rect::from_min_size(
+            pos2(address.left() - 14.0 * l.s - width, address.top()),
+            vec2(width, address.height()),
+        )
+    }
+
+    /// The picture of one app in the search list.
+    fn paint_mark(&self, p: &egui::Painter, l: &Layout, at: egui::Pos2, index: usize) {
+        let s = l.s;
+        let app = &self.apps[index];
+        if let Some(brand) = brand(&app.id) {
+            let size = if brand == Icon::Voyo { 18.0 } else { 30.0 };
+            if brand == Icon::Voyo {
+                let back = Rect::from_center_size(at, vec2(44.0, 30.0) * s);
+                draw::fill(p, back, 8.0 * s, Color32::from_rgb(122, 60, 230));
+            }
+            draw::icon(p, at, size * s, brand);
+        } else if let Some(picture) = self.icons.get(&app.id) {
+            let area = Rect::from_center_size(at, vec2(40.0, 40.0) * s);
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(picture.id(), area, uv, Color32::WHITE);
+        } else {
+            let back = Rect::from_center_size(at, vec2(36.0, 36.0) * s);
+            draw::fill(p, back, 9.0 * s, tile_color(&app.name));
+            let initial: String = app.name.chars().take(1).collect();
+            draw::text(
+                p,
+                at,
+                Align2::CENTER_CENTER,
+                &initial,
+                18.0 * s,
+                TEXT,
+                36.0 * s,
+            );
+        }
     }
 
     /// Moves the view to the selection and keeps scrolling within bounds.
@@ -763,6 +835,9 @@ impl App {
             return;
         }
 
+        if self.overlay == Some(Overlay::Search) {
+            return self.search_pointer(ctx, l, pos, clicked);
+        }
         if let Some(overlay) = self.overlay {
             let [close, reset] = overlay_buttons(l);
             let has_reset = matches!(overlay, Overlay::Wallpaper { .. });
@@ -783,8 +858,10 @@ impl App {
         }
 
         let lens = self.lens();
-        let hit = if self.address_rect(l).contains(pos) {
+        let hit = if self.search_rect(l).contains(pos) {
             Some((TOP, 0))
+        } else if self.address_rect(l).contains(pos) {
+            Some((TOP, 1))
         } else if pos.y < l.screen.top() + l.top {
             None
         } else {
@@ -878,7 +955,37 @@ impl App {
         let text = p.layout_no_wrap(address.clone(), font, TEXT).size().x;
         self.address_width = text + (52.0 + 22.0) * s;
 
-        let selected = self.focus.row == TOP && self.overlay.is_none();
+        let top = self.focus.row == TOP && self.overlay.is_none();
+        let chosen = top && self.focus.col() == 0;
+        let mut search = self.search_rect(l);
+        if chosen {
+            search = search.expand(3.0 * s);
+            draw::shadow(p, search, search.height() * 0.5, 24.0 * s, 110);
+        }
+        let (back, front) = if chosen {
+            (self.accent(), Color32::from_rgb(20, 20, 30))
+        } else {
+            (white(26), TEXT)
+        };
+        draw::fill(p, search, search.height() * 0.5, back);
+        draw::icon_in(
+            p,
+            search.left_center() + vec2(30.0 * s, 0.0),
+            18.0 * s,
+            Icon::Search,
+            front,
+        );
+        draw::text(
+            p,
+            search.left_center() + vec2(48.0 * s, 0.0),
+            Align2::LEFT_CENTER,
+            "Search",
+            19.0 * s,
+            front,
+            search.width() - 56.0 * s,
+        );
+
+        let selected = top && self.focus.col() == 1;
         let mut pill = self.address_rect(l);
         if selected {
             pill = pill.expand(3.0 * s);
@@ -952,13 +1059,7 @@ impl App {
         } else {
             let index = if row == RECENT { self.recent[col] } else { col };
             let app = &self.apps[index];
-            let brand = match app.id.as_str() {
-                "web:youtube" => Some(Icon::YouTube),
-                "web:spotify" => Some(Icon::Spotify),
-                "web:netflix" => Some(Icon::Netflix),
-                "web:voyo" => Some(Icon::Voyo),
-                _ => None,
-            };
+            let brand = brand(&app.id);
             let picture = self.icons.get(&app.id);
             let color = match brand {
                 Some(Icon::Voyo) => Color32::from_rgb(122, 60, 230),
@@ -1157,6 +1258,7 @@ impl App {
         };
         let address = format!("http://{}:{}", self.info.ip, self.info.port);
         match overlay {
+            Overlay::Search => {}
             Overlay::Pair => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(
@@ -1283,7 +1385,9 @@ impl eframe::App for App {
         self.paint_background(&painter, layout.screen);
         self.paint_rows(&painter, &layout, rows);
         self.paint_top_bar(&ctx, &painter, &layout);
-        if let Some(overlay) = self.overlay {
+        if self.overlay == Some(Overlay::Search) {
+            self.paint_search(&painter, &layout);
+        } else if let Some(overlay) = self.overlay {
             self.paint_overlay(&painter, &layout, overlay);
         }
         self.paint_toast(&ctx, &painter, &layout);
@@ -1309,6 +1413,17 @@ fn overlay_buttons(l: &Layout) -> [Rect; 2] {
 
 fn close_pair_button(l: &Layout) -> Rect {
     overlay_buttons(l)[0]
+}
+
+/// The drawn logo of a built-in web app.
+fn brand(id: &str) -> Option<Icon> {
+    match id {
+        "web:youtube" => Some(Icon::YouTube),
+        "web:spotify" => Some(Icon::Spotify),
+        "web:netflix" => Some(Icon::Netflix),
+        "web:voyo" => Some(Icon::Voyo),
+        _ => None,
+    }
 }
 
 /// Brand colours for the web apps, otherwise a hue derived from the name.
