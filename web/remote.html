@@ -272,6 +272,13 @@ all("[data-tab]").forEach(tab => tab.addEventListener("click", () => {
   all("main > section").forEach(s => s.hidden = s.id !== tab.dataset.tab);
 }));
 
+// Search opens the keyboard too. A click, not a pointer event, may focus a field on iOS.
+document.querySelector(".corner[data-key=search]").addEventListener("click", () => {
+  document.querySelector("[data-tab=keyboard]").click();
+  resetTyping();
+  $("type").focus();
+});
+
 // ---------- trackpad ----------
 const pending = { mx: 0, my: 0, sx: 0, sy: 0 };
 let frame = 0;
