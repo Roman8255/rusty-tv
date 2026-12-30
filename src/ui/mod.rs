@@ -745,6 +745,9 @@ impl App {
 
     /// Mouse hover selects, click activates.
     fn pointer(&mut self, ctx: &Context, l: &Layout, rows: &[usize]) {
+        if self.screenshot.is_some() {
+            return;
+        }
         let (pos, moved, clicked) = ctx.input(|i| {
             (
                 i.pointer.interact_pos(),
