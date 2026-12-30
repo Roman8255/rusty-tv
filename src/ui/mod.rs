@@ -131,6 +131,9 @@ impl Layout {
     }
 }
 
+/// Seconds without mouse or trackpad use before the cursor hides.
+const CURSOR_AFTER: f64 = 3.0;
+
 /// Seconds without wheel movement before the view snaps.
 const SNAP_AFTER: f64 = 0.12;
 
@@ -177,6 +180,8 @@ pub struct App {
     qr: Option<Qr>,
 
     clock: (i64, String, String),
+    /// When the mouse or trackpad was last used; `None` hides the cursor.
+    mouse_at: Option<f64>,
     /// Width of the address button, measured when it is painted.
     address_width: f32,
     toast: Option<(String, f64)>,
@@ -255,6 +260,7 @@ impl App {
             qr: Qr::new(&info.pair_url),
             clock: (-1, String::new(), String::new()),
             toast: None,
+            mouse_at: None,
             address_width: 0.0,
             screenshot,
             config,
@@ -527,7 +533,10 @@ impl App {
                     self.go_home();
                 }
                 Remote::Key(_) | Remote::Text(_) if !self.hub_focused => self.inject(ctx, &event),
-                Remote::Key(key) => self.handle_key(ctx, key),
+                Remote::Key(key) => {
+                    self.mouse_at = None;
+                    self.handle_key(ctx, key);
+                }
                 // Typing on the phone searches right away.
                 Remote::Text(text) => match self.overlay {
                     Some(Overlay::Search) => self.search_type(&text),
@@ -612,6 +621,9 @@ impl App {
                 })
                 .collect()
         });
+        if !pressed.is_empty() {
+            self.mouse_at = None;
+        }
         for (key, repeat) in pressed {
             // Letters and Space are text here, not shortcuts.
             if searching {
@@ -813,6 +825,28 @@ impl App {
         }
         if moving {
             ctx.request_repaint();
+        }
+    }
+
+    /// Keeps the cursor out of the way while it is not being used.
+    fn cursor(&mut self, ctx: &Context) {
+        let (now, used) = ctx.input(|i| {
+            let used = i.pointer.delta() != egui::Vec2::ZERO
+                || i.pointer.any_down()
+                || i.smooth_scroll_delta != egui::Vec2::ZERO;
+            (i.time, used)
+        });
+        if used {
+            self.mouse_at = Some(now);
+        }
+        match self.mouse_at.map(|at| CURSOR_AFTER - (now - at)) {
+            Some(left) if left > 0.0 => {
+                ctx.request_repaint_after(Duration::from_secs_f64(left));
+            }
+            _ => {
+                self.mouse_at = None;
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            }
         }
     }
 
@@ -1379,6 +1413,8 @@ impl eframe::App for App {
         self.focus.clamp(self.lens());
         self.scroll(&ctx, &layout, rows);
         self.pointer(&ctx, &layout, rows);
+        // After `pointer`, which may ask for the hand.
+        self.cursor(&ctx);
         self.animate(&ctx);
 
         let painter = ui.painter().clone();
