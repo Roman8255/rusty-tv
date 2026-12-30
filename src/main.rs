@@ -67,7 +67,13 @@ fn main() -> eframe::Result {
                     ..Default::default()
                 };
             }
-            Ok(Box::new(ui::App::new(cc, config, rx, info, serve)))
+            Ok(Box::new(ui::App::new(
+                &cc.egui_ctx,
+                config,
+                rx,
+                info,
+                serve,
+            )))
         }),
     )
 }

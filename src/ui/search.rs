@@ -1,7 +1,7 @@
 //! The search panel: apps and settings by name.
 use super::draw::{self, white, Icon, TEXT};
 use super::focus::SETTINGS;
-use super::{App, Layout, Overlay, SETTING_TILES};
+use super::{App, Layout, Overlay, TILES};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect};
 
 /// Results visible at once.
@@ -68,7 +68,7 @@ impl App {
         let apps = apps
             .filter(|(_, app)| matches(&app.name, query))
             .map(|(i, _)| Hit::App(i));
-        let settings = (0..SETTING_TILES.len())
+        let settings = (0..TILES.len())
             .filter(|&i| matches(&format!("{} settings", self.setting_label(i)), query))
             .map(Hit::Setting);
         apps.chain(settings).collect()
@@ -210,7 +210,7 @@ impl App {
                     (self.apps[app].name.clone(), "App")
                 }
                 Hit::Setting(tile) => {
-                    draw::icon(p, mark, 26.0 * s, SETTING_TILES[tile].1);
+                    draw::icon(p, mark, 26.0 * s, TILES[tile].2);
                     (self.setting_label(tile), "Setting")
                 }
             };

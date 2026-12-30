@@ -28,18 +28,34 @@ use std::time::Duration;
 const MAX_RECENT: usize = 10;
 const SCREENSHOT_AFTER: u32 = 60;
 
-const SETTING_TILES: [(&str, Icon); 11] = [
-    ("Phone remote", Icon::Remote),
-    ("Wallpaper", Icon::Picture),
-    ("Accent color", Icon::Color),
-    ("Size", Icon::Scale),
-    ("Clock", Icon::Clock),
-    ("Recent row", Icon::Recent),
-    ("Start full screen", Icon::Start),
-    ("Animations", Icon::Motion),
-    ("Port", Icon::Remote),
-    ("Full screen", Icon::Fullscreen),
-    ("Quit", Icon::Power),
+/// One card of the Settings row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tile {
+    PhoneRemote,
+    Wallpaper,
+    Accent,
+    Size,
+    Clock,
+    RecentRow,
+    StartFullscreen,
+    Animations,
+    Port,
+    Fullscreen,
+    Quit,
+}
+
+const TILES: &[(Tile, &str, Icon)] = &[
+    (Tile::PhoneRemote, "Phone remote", Icon::Remote),
+    (Tile::Wallpaper, "Wallpaper", Icon::Picture),
+    (Tile::Accent, "Accent color", Icon::Color),
+    (Tile::Size, "Size", Icon::Scale),
+    (Tile::Clock, "Clock", Icon::Clock),
+    (Tile::RecentRow, "Recent row", Icon::Recent),
+    (Tile::StartFullscreen, "Start full screen", Icon::Start),
+    (Tile::Animations, "Animations", Icon::Motion),
+    (Tile::Port, "Port", Icon::Remote),
+    (Tile::Fullscreen, "Full screen", Icon::Fullscreen),
+    (Tile::Quit, "Quit", Icon::Power),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,13 +222,13 @@ pub struct App {
 
 impl App {
     pub fn new(
-        cc: &eframe::CreationContext<'_>,
+        egui_ctx: &Context,
         config: Config,
         rx: Receiver<Remote>,
         info: ServerInfo,
         serve: Serve,
     ) -> Self {
-        let ctx = cc.egui_ctx.clone();
+        let ctx = egui_ctx.clone();
         let (tx, scan) = mpsc::channel();
         let (icon_tx, icon_rx) = mpsc::channel();
         {
@@ -259,7 +275,7 @@ impl App {
             apps: apps::builtin(),
             recent: Vec::new(),
             scan: Some(scan),
-            focus: Focus::new([1, 0, 1, SETTING_TILES.len()]),
+            focus: Focus::new([1, 0, 1, TILES.len()]),
             overlay,
             follow: true,
             scroll_y: Glide::default(),
@@ -315,7 +331,7 @@ impl App {
             self.recent.len().max(1)
         };
         // The top bar holds the search and the address buttons.
-        [2, recent, self.apps.len(), SETTING_TILES.len()]
+        [2, recent, self.apps.len(), TILES.len()]
     }
 
     /// The first real app: the placeholder is not where anyone wants to start.
@@ -352,7 +368,13 @@ impl App {
         if self.running.iter().any(|(open, _)| *open == id) {
             self.raise(ctx, &id);
         } else {
-            match apps::launch(app) {
+            // Tests must never open anything.
+            let opened = if cfg!(test) {
+                Ok(Process::Demo)
+            } else {
+                apps::launch(app)
+            };
+            match opened {
                 Ok(process) => {
                     self.toast = Some((format!("Opening {}", app.name), now + 3.0));
                     if !matches!(process, Process::Unknown) {
@@ -432,39 +454,42 @@ impl App {
                 }
             }
             APPS => self.launch(ctx, col),
-            SETTINGS => match col {
-                0 => self.overlay = Some(Overlay::Pair { change: false }),
-                1 => self.overlay = Some(Overlay::Wallpaper { reset: false }),
-                8 => self.change_port(ctx),
-                9 => self.toggle_fullscreen(ctx),
-                10 => ctx.send_viewport_cmd(ViewportCommand::Close),
-                other => self.change_setting(other),
-            },
+            SETTINGS => self.open_tile(ctx, TILES[col].0),
             _ => {}
         }
     }
 
-    /// Settings that cycle through their values on every press.
-    fn change_setting(&mut self, tile: usize) {
+    /// A settings card was pressed: most cycle through their values.
+    fn open_tile(&mut self, ctx: &Context, tile: Tile) {
         let config = &mut self.config;
         match tile {
-            2 => config.accent = (config.accent + 1) % ACCENTS.len(),
-            3 => {
+            Tile::PhoneRemote => {
+                self.overlay = Some(Overlay::Pair { change: false });
+                return;
+            }
+            Tile::Wallpaper => {
+                self.overlay = Some(Overlay::Wallpaper { reset: false });
+                return;
+            }
+            Tile::Port => return self.change_port(ctx),
+            Tile::Fullscreen => return self.toggle_fullscreen(ctx),
+            Tile::Quit => return ctx.send_viewport_cmd(ViewportCommand::Close),
+            Tile::Accent => config.accent = (config.accent + 1) % ACCENTS.len(),
+            Tile::Size => {
                 let now = if config.scale == 0 { 100 } else { config.scale };
                 let next = model::SCALES.iter().copied().find(|&s| s > now);
                 config.scale = next.unwrap_or(model::SCALES[0]);
             }
-            4 => {
+            Tile::Clock => {
                 config.clock_12h = !config.clock_12h;
                 self.clock.0 = -1;
             }
-            5 => {
+            Tile::RecentRow => {
                 config.hide_recent = !config.hide_recent;
                 self.refresh_recent();
             }
-            6 => config.start_fullscreen = !config.start_fullscreen,
-            7 => config.no_animations = !config.no_animations,
-            _ => return,
+            Tile::StartFullscreen => config.start_fullscreen = !config.start_fullscreen,
+            Tile::Animations => config.no_animations = !config.no_animations,
         }
         if !model::demo() {
             self.config.save();
@@ -526,18 +551,18 @@ impl App {
         ACCENTS[self.config.accent % ACCENTS.len()].1
     }
 
-    fn setting_label(&self, tile: usize) -> String {
-        let name = SETTING_TILES[tile].0;
+    fn setting_label(&self, index: usize) -> String {
+        let (tile, name, _) = TILES[index];
         let c = &self.config;
         let on = |yes: bool| if yes { "On" } else { "Off" };
         let value = match tile {
-            2 => ACCENTS[c.accent % ACCENTS.len()].0.to_string(),
-            3 => format!("{}%", if c.scale == 0 { 100 } else { c.scale }),
-            4 => (if c.clock_12h { "12 h" } else { "24 h" }).to_string(),
-            5 => on(!c.hide_recent).to_string(),
-            6 => on(c.start_fullscreen).to_string(),
-            7 => on(!c.no_animations).to_string(),
-            8 => self.info.port.to_string(),
+            Tile::Accent => ACCENTS[c.accent % ACCENTS.len()].0.to_string(),
+            Tile::Size => format!("{}%", if c.scale == 0 { 100 } else { c.scale }),
+            Tile::Clock => (if c.clock_12h { "12 h" } else { "24 h" }).to_string(),
+            Tile::RecentRow => on(!c.hide_recent).to_string(),
+            Tile::StartFullscreen => on(c.start_fullscreen).to_string(),
+            Tile::Animations => on(!c.no_animations).to_string(),
+            Tile::Port => self.info.port.to_string(),
             _ => return name.to_string(),
         };
         format!("{name}: {value}")
@@ -605,8 +630,9 @@ impl App {
     }
 
     fn inject(&mut self, ctx: &Context, event: &Remote) {
-        // Screenshot runs must never prompt for input permissions.
-        if self.screenshot.is_some() {
+        // Screenshot runs must never prompt for input permissions, and tests
+        // must never move the real mouse or press real keys.
+        if self.screenshot.is_some() || cfg!(test) {
             return;
         }
         if self.injector.is_none() {
@@ -1246,7 +1272,7 @@ impl App {
             draw::shadow(p, rect, corner, 28.0 * s, (105.0 * grow) as u8);
         }
         let label = if row == SETTINGS {
-            let icon = SETTING_TILES[col].1;
+            let icon = TILES[col].2;
             let lift = (36.0 * grow) as u8;
             let back = Color32::from_rgb(52 + lift, 53 + lift, 70 + lift);
             draw::fill(p, rect, corner, back);
@@ -1565,6 +1591,13 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+impl App {
+    /// Everything on screen. Apart from `ui` so that tests can draw without a window.
+    fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let mut layout = Layout::new(ui.max_rect(), self.config.scale);
         self.keyboard(&ctx);
@@ -1634,3 +1667,6 @@ fn tile_color(name: &str) -> Color32 {
     });
     egui::ecolor::Hsva::new((hash % 360) as f32 / 360.0, 0.8, 0.25, 1.0).into()
 }
+
+#[cfg(test)]
+mod tests;

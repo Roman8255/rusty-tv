@@ -128,11 +128,15 @@ impl Config {
 /// Set `RUSTY_TV_DEMO=1` to show made-up apps and a made-up address, so pictures of
 /// the app never contain anything about the computer they were drawn on.
 pub fn demo() -> bool {
-    std::env::var_os("RUSTY_TV_DEMO").is_some()
+    cfg!(test) || std::env::var_os("RUSTY_TV_DEMO").is_some()
 }
 
 /// Where config and the uploaded wallpaper live.
 pub fn data_dir() -> PathBuf {
+    // Tests must never touch the real settings.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("rusty-tv-test-{}", std::process::id()));
+    }
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
     let base = if cfg!(windows) {
         env("APPDATA")

@@ -1,0 +1,102 @@
+//! Draws the home screen without a window and reads back what was written.
+#![allow(dead_code)]
+use super::*;
+use crate::model::Stop;
+use eframe::egui::{RawInput, Shape};
+
+pub(super) struct Tv {
+    pub ctx: Context,
+    pub app: App,
+    pub remote: mpsc::Sender<Remote>,
+    time: f64,
+}
+
+impl Tv {
+    pub fn new() -> Self {
+        let ctx = Context::default();
+        let (remote, rx) = mpsc::channel();
+        let info = ServerInfo {
+            ip: "192.168.1.50".into(),
+            port: 6767,
+            stop: Arc::new(Stop::default()),
+            pair_url: "http://192.168.1.50:6767/#demo".into(),
+            pin: "123456".into(),
+        };
+        let serve: Serve = Box::new(|_| Err(std::io::Error::other("no server in tests")));
+        let mut app = App::new(&ctx, Config::default(), rx, info, serve);
+        // The app scan runs on a thread of its own.
+        for _ in 0..500 {
+            app.poll_workers(&ctx);
+            if app.scan.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        app.config.no_animations = true;
+        Tv {
+            ctx,
+            app,
+            remote,
+            time: 0.0,
+        }
+    }
+
+    /// Draws a frame and returns every piece of text on it.
+    pub fn draw(&mut self) -> Vec<String> {
+        fn read(shape: &Shape, out: &mut Vec<String>) {
+            match shape {
+                Shape::Text(text) => out.push(text.galley.text().to_string()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| read(s, out)),
+                _ => {}
+            }
+        }
+        self.time += 1.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))),
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        let mut output = self.ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            app.drain_remote(&ctx);
+            app.frame(ui);
+        });
+        let mut texts = Vec::new();
+        output
+            .shapes
+            .iter()
+            .for_each(|s| read(&s.shape, &mut texts));
+        // Nothing here uploads textures.
+        output.textures_delta.clear();
+        texts
+    }
+
+    pub fn sees(&mut self, text: &str) -> bool {
+        self.draw().iter().any(|t| t.contains(text))
+    }
+
+    /// Presses a settings card by the start of its label.
+    pub fn press_setting(&mut self, name: &str) {
+        let col = (0..TILES.len())
+            .find(|&i| self.app.setting_label(i).starts_with(name))
+            .unwrap_or_else(|| panic!("no setting called {name}"));
+        self.app.overlay = None;
+        self.app.focus.set(SETTINGS, col);
+        self.app.follow = true;
+        self.app.activate(&self.ctx.clone());
+    }
+}
+
+#[test]
+fn every_setting_is_drawn() {
+    let mut tv = Tv::new();
+    assert!(tv.sees("Rusty TV"));
+    for col in 0..TILES.len() {
+        tv.app.focus.set(SETTINGS, col);
+        tv.app.follow = true;
+        let label = tv.app.setting_label(col);
+        tv.draw();
+        assert!(tv.sees(&label), "{label} is not on screen");
+    }
+}
