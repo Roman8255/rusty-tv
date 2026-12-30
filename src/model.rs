@@ -22,6 +22,10 @@ pub enum Key {
     Backspace,
     Tab,
     Space,
+    /// Open the search panel.
+    Search,
+    /// Open the list of running apps.
+    Apps,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

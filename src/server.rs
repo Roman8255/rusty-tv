@@ -743,6 +743,8 @@ fn parse_command(text: &str) -> Option<Command> {
             "backspace" => Key::Backspace,
             "tab" => Key::Tab,
             "space" => Key::Space,
+            "search" => Key::Search,
+            "apps" => Key::Apps,
             _ => return None,
         }),
         "text" => {

@@ -85,7 +85,7 @@ fn system_key(key: Key) -> Option<enigo::Key> {
         Key::Tab => enigo::Key::Tab,
         Key::Space => enigo::Key::Space,
         // "Home" means the TV home screen, not the text-cursor key.
-        Key::Home => return None,
+        Key::Home | Key::Search | Key::Apps => return None,
     })
 }
 
