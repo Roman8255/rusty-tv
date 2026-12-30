@@ -471,3 +471,14 @@ fn leaving_the_audio_calibration_cancels_it() {
     assert!(tv.app.sync.is_none());
     assert_eq!(tv.app.config.audio_offset_ms, 0);
 }
+
+#[test]
+fn a_screen_scaled_up_threefold_still_fits() {
+    // 1920x1080 at the factor a TV with a made-up physical size leads to.
+    let small = Layout::new(Rect::from_min_size(pos2(0.0, 0.0), vec2(604.0, 340.0)), 100);
+    let normal = Layout::new(
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0)),
+        100,
+    );
+    assert!(small.tile.x / small.screen.width() <= normal.tile.x / normal.screen.width());
+}

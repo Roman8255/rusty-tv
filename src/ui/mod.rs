@@ -166,7 +166,7 @@ impl Layout {
         let fit = (screen.width() / 1280.0).min(screen.height() / 720.0);
         let raw = fit * percent as f32 / 100.0;
         // Steps keep the number of distinct font sizes small while resizing.
-        let s = (raw * 20.0).floor().max(10.0) / 20.0;
+        let s = (raw * 20.0).floor().max(4.0) / 20.0;
         Layout {
             screen,
             s,
