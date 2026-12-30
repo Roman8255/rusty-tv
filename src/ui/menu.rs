@@ -1,7 +1,7 @@
 //! A titled list of choices, used by everything that needs more than one button.
 use super::draw::{self, white, TEXT};
 use super::{App, Layout, Overlay};
-use crate::system::Power;
+use crate::system::{Panel, Power};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect};
 use std::path::PathBuf;
 
@@ -25,6 +25,10 @@ pub enum Action {
     SleepTimer(u32),
     Quit,
     OpenFile(PathBuf),
+    Panel(Panel),
+    ShowMac,
+    Casting,
+    AddonsFolder,
 }
 
 #[derive(Default)]

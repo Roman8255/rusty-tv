@@ -253,3 +253,16 @@ fn a_received_film_is_offered_but_not_opened_and_notes_are_shown() {
         .unwrap();
     assert!(tv.sees("Dinner is ready"));
 }
+
+#[test]
+fn the_system_card_offers_settings_casting_and_addons() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    tv.press_setting("System");
+    assert!(tv.sees("Network and Wi-Fi settings"));
+    tv.app.menu.pick = 2;
+    tv.app.activate(&ctx);
+    assert!(tv.sees("Hardware address"));
+    tv.app.run_action(&ctx, menu::Action::Casting);
+    assert!(!tv.app.casting.on());
+}

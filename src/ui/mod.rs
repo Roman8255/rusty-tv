@@ -13,6 +13,7 @@ mod remotes;
 mod saver;
 mod search;
 mod switcher;
+mod system;
 mod wallpaper;
 
 use crate::apps::{self, AppEntry};
@@ -56,6 +57,7 @@ enum Tile {
     Kids,
     Gamepad,
     TvRemote,
+    System,
     Autostart,
     SleepTimer,
     Power,
@@ -79,6 +81,7 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::Kids, "Kids mode", Icon::Start),
     (Tile::Gamepad, "Gamepad", Icon::Remote),
     (Tile::TvRemote, "TV remote (CEC)", Icon::Remote),
+    (Tile::System, "System", Icon::Fullscreen),
     (Tile::Autostart, "Start with computer", Icon::Start),
     (Tile::SleepTimer, "Sleep timer", Icon::Clock),
     (Tile::Power, "Power", Icon::Power),
@@ -214,6 +217,7 @@ pub struct App {
     menu: Menu,
     controllers: remotes::Controllers,
     guard: kids::Guard,
+    casting: system::Casting,
     /// When the computer goes to sleep, in egui time.
     sleep_at: Option<f64>,
     sleep_minutes: u32,
@@ -275,7 +279,9 @@ impl App {
                 let found = if model::demo() {
                     apps::sample()
                 } else {
-                    apps::installed()
+                    let mut found = apps::addons(&apps::addons_dir());
+                    found.extend(apps::installed());
+                    found
                 };
                 // The list first; icons follow one by one.
                 let _ = tx.send(found.clone());
@@ -319,6 +325,7 @@ impl App {
             menu: Menu::default(),
             controllers: Default::default(),
             guard: Default::default(),
+            casting: Default::default(),
             sleep_at: None,
             sleep_minutes: 0,
             saver: false,
@@ -558,6 +565,7 @@ impl App {
             Tile::Port => return self.change_port(ctx),
             Tile::Fullscreen => return self.toggle_fullscreen(ctx),
             Tile::Apps => return self.open_library(),
+            Tile::System => return self.open_system(),
             Tile::Autostart => return self.toggle_autostart(ctx),
             Tile::SleepTimer => return self.open_sleep_timer(),
             Tile::Power => return self.open_power(),

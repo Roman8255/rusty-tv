@@ -61,6 +61,92 @@ pub fn notify(text: &str) -> Option<Line> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Network,
+    Display,
+}
+
+/// The system's own settings page; Rusty TV does not change these itself.
+pub fn settings_panel(panel: Panel) -> Line {
+    let network = panel == Panel::Network;
+    if cfg!(target_os = "macos") {
+        open(if network {
+            "x-apple.systempreferences:com.apple.Network-Settings.extension"
+        } else {
+            "x-apple.systempreferences:com.apple.Displays-Settings.extension"
+        })
+    } else if cfg!(windows) {
+        open(if network {
+            "ms-settings:network"
+        } else {
+            "ms-settings:display"
+        })
+    } else {
+        let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE"));
+        match (kde, network) {
+            (true, true) => line(&["systemsettings", "kcm_networkmanagement"]),
+            (true, false) => line(&["systemsettings", "kcm_kscreen"]),
+            (false, true) => line(&["gnome-control-center", "network"]),
+            (false, false) => line(&["gnome-control-center", "display"]),
+        }
+    }
+}
+
+/// The hardware address of the interface that has `ip`, from `ifconfig` or
+/// `ip -o addr` followed by `ip -o link` output.
+fn mac_from_ifconfig(text: &str, ip: &str) -> Option<String> {
+    let mut mac = None;
+    for row in text.lines() {
+        if !row.starts_with(char::is_whitespace) {
+            mac = None;
+        }
+        let mut words = row.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("ether"), Some(address)) => mac = Some(address.to_string()),
+            (Some("inet"), Some(address)) if address == ip => return mac,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What a Wake-on-LAN app needs to know about this computer.
+pub fn mac_address(ip: &str) -> Option<String> {
+    if crate::model::demo() {
+        return Some("02:00:00:00:00:00".to_string());
+    }
+    let output = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    if cfg!(target_os = "macos") {
+        mac_from_ifconfig(&output("ifconfig", &[])?, ip)
+    } else if cfg!(windows) {
+        let text = output("getmac", &["/fo", "csv", "/nh"])?;
+        let first = text.lines().find(|l| !l.contains("disconnected"))?;
+        Some(first.split(',').next()?.trim_matches('"').replace('-', ":"))
+    } else {
+        let addresses = output("ip", &["-o", "-4", "addr"])?;
+        let name = addresses
+            .lines()
+            .find(|l| l.contains(&format!(" {ip}/")))?
+            .split_whitespace()
+            .nth(1)?;
+        let mac = std::fs::read_to_string(format!("/sys/class/net/{name}/address")).ok()?;
+        Some(mac.trim().to_string())
+    }
+}
+
+/// Receivers that take video or music sent from a phone, if installed:
+/// UxPlay for AirPlay and gmediarender for DLNA.
+pub fn receivers() -> [Line; 2] {
+    [
+        line(&["uxplay", "-n", "Rusty TV", "-fs"]),
+        line(&["gmediarender", "-f", "Rusty TV"]),
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Power {
     Sleep,
     Restart,
@@ -180,6 +266,17 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hardware_address_belongs_to_the_right_interface() {
+        let text = "lo0: flags\n\tinet 127.0.0.1\nen0: flags\n\tether aa:bb:cc:dd:ee:ff\n\
+                    \tinet 192.168.1.50 netmask\n";
+        assert_eq!(
+            mac_from_ifconfig(text, "192.168.1.50").as_deref(),
+            Some("aa:bb:cc:dd:ee:ff")
+        );
+        assert_eq!(mac_from_ifconfig(text, "127.0.0.1"), None);
+    }
 
     #[test]
     fn power_commands_differ_and_name_a_program() {

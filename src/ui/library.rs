@@ -90,6 +90,10 @@ impl App {
             Action::Power(what) => return self.do_power(ctx, what),
             Action::SleepTimer(minutes) => return self.set_sleep_timer(ctx, minutes),
             Action::OpenFile(path) => return self.open_file(ctx, &path),
+            Action::Panel(panel) => return self.open_panel(ctx, panel),
+            Action::ShowMac => return self.show_mac(),
+            Action::Casting => return self.toggle_casting(ctx),
+            Action::AddonsFolder => return self.open_addons(ctx),
             Action::Quit => return ctx.send_viewport_cmd(ViewportCommand::Close),
             Action::Open(id) => {
                 if let Some(index) = self.apps.iter().position(|a| a.id == id) {

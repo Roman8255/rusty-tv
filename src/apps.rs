@@ -27,6 +27,58 @@ pub enum Target {
     Exec(Vec<String>),
 }
 
+/// Id prefix of add-ons.
+const ADDON: &str = "addon:";
+
+/// Where add-ons are read from. Only someone with access to this computer can
+/// put one there: the phone cannot.
+pub fn addons_dir() -> PathBuf {
+    crate::model::data_dir().join("addons")
+}
+
+/// `{"name": "...", "url": "https://..."}` or `{"name": "...", "command": ["prog", "arg"]}`
+#[derive(serde::Deserialize)]
+struct Addon {
+    name: String,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    command: Vec<String>,
+}
+
+fn parse_addon(file: &str, text: &str) -> Option<AppEntry> {
+    let addon: Addon = serde_json::from_str(text).ok()?;
+    let target = match addon.url {
+        Some(url) if url.starts_with("https://") || url.starts_with("http://") => Target::Web(url),
+        None if !addon.command.is_empty() => Target::Exec(addon.command),
+        _ => return None,
+    };
+    Some(AppEntry {
+        id: format!("{ADDON}{file}"),
+        name: addon.name,
+        target,
+        icon: None,
+    })
+}
+
+/// Every readable add-on, by file name.
+pub fn addons(dir: &Path) -> Vec<AppEntry> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    files.sort();
+    files
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| {
+            let file = p.file_stem()?.to_string_lossy();
+            let safe: String = file.chars().filter(|c| c.is_alphanumeric()).collect();
+            parse_addon(&safe, &std::fs::read_to_string(p).ok()?)
+        })
+        .collect()
+}
+
 /// Id prefix of web apps the user added.
 pub const CUSTOM: &str = "custom:";
 
@@ -452,6 +504,15 @@ mod tests {
             assert!(parse_desktop(&text).is_none(), "{flag}");
         }
         assert!(parse_desktop("[Desktop Entry]\nType=Link\nName=A\nExec=a\n").is_none());
+    }
+
+    #[test]
+    fn addons_are_web_pages_or_programs() {
+        let web = parse_addon("a", r#"{"name":"A","url":"https://a.test"}"#).unwrap();
+        assert_eq!(web.id, "addon:a");
+        assert!(parse_addon("b", r#"{"name":"B","command":["kodi"]}"#).is_some());
+        assert!(parse_addon("c", r#"{"name":"C","url":"file:///etc"}"#).is_none());
+        assert!(parse_addon("d", "nonsense").is_none());
     }
 
     #[test]
