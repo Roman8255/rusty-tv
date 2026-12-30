@@ -1,0 +1,32 @@
+[package]
+name = "rusty-tv"
+version = "0.1.0"
+edition = "2021"
+description = "Fast, modern TV home screen with a phone remote in your browser"
+license = "MIT"
+repository = "https://github.com/Roman8255/rusty-tv"
+
+[dependencies]
+chrono = "0.4.46"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+enigo = "0.6.1"
+getrandom = "0.4.4"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+qrcode = { version = "0.15.0", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+tungstenite = "0.30.0"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

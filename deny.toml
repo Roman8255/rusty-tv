@@ -1,0 +1,44 @@
+# What the dependency tree may hold. CI runs `cargo deny check` on every pull request.
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+[advisories]
+# Known vulnerabilities always fail. A crate listed here must say why.
+ignore = [
+    # chrono: unmaintained, not a vulnerability; used for the clock and date on the home screen
+    { id = "RUSTSEC-2026-0543", reason = "no vulnerability; replacing chrono is its own change" },
+]
+
+[licenses]
+# Permissive licences only (the project is MIT). The font licences cover egui's bundled fonts.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
