@@ -1,0 +1,1108 @@
+//! TV home screen.
+//!
+//! Everything is painted by hand: no egui widgets, so egui's own keyboard
+//! focus never competes with the TV-style selection.
+mod draw;
+mod focus;
+mod wallpaper;
+
+use crate::apps::{self, AppEntry};
+use crate::input::Injector;
+use crate::model::{self, Config, Key, Remote, ServerInfo};
+use chrono::Timelike;
+use draw::{black, white, Icon, Qr, ACCENTS, TEXT};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, ColorImage, Context, Rect, TextureHandle, ViewportCommand,
+};
+use focus::{Dir, Focus, APPS, RECENT, ROWS, SETTINGS, TOP};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const MAX_RECENT: usize = 10;
+const SCREENSHOT_AFTER: u32 = 60;
+
+const SETTING_TILES: [(&str, Icon); 9] = [
+    ("Phone remote", Icon::Remote),
+    ("Wallpaper", Icon::Picture),
+    ("Accent color", Icon::Color),
+    ("Size", Icon::Scale),
+    ("Clock", Icon::Clock),
+    ("Recent row", Icon::Recent),
+    ("Start full screen", Icon::Start),
+    ("Full screen", Icon::Fullscreen),
+    ("Quit", Icon::Power),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    Pair,
+    /// `reset` tells which of the two buttons is selected.
+    Wallpaper {
+        reset: bool,
+    },
+}
+
+/// A value that glides towards its target.
+#[derive(Debug, Clone, Copy, Default)]
+struct Glide {
+    now: f32,
+    target: f32,
+}
+
+impl Glide {
+    /// Returns true while still moving.
+    fn tick(&mut self, ease: f32, epsilon: f32) -> bool {
+        self.now += (self.target - self.now) * ease;
+        if (self.target - self.now).abs() < epsilon {
+            self.now = self.target;
+        }
+        self.now != self.target
+    }
+
+    fn jump(&mut self, value: f32) {
+        self.now = value;
+        self.target = value;
+    }
+}
+
+struct Screenshot {
+    path: PathBuf,
+    frames: u32,
+    requested: bool,
+    image: Arc<Mutex<Option<Arc<ColorImage>>>>,
+}
+
+/// Sizes derived from the window, in points.
+#[derive(Clone, Copy)]
+struct Layout {
+    screen: Rect,
+    s: f32,
+    margin: f32,
+    top: f32,
+    tile: egui::Vec2,
+    gap: f32,
+    row: f32,
+}
+
+impl Layout {
+    fn new(screen: Rect, percent: u32) -> Self {
+        let percent = if percent == 0 {
+            100
+        } else {
+            percent.clamp(50, 200)
+        };
+        let fit = (screen.width() / 1280.0).min(screen.height() / 720.0);
+        let raw = fit * percent as f32 / 100.0;
+        // Steps keep the number of distinct font sizes small while resizing.
+        let s = (raw * 20.0).floor().max(10.0) / 20.0;
+        Layout {
+            screen,
+            s,
+            margin: 64.0 * s,
+            top: 104.0 * s,
+            tile: vec2(228.0, 128.0) * s,
+            gap: 24.0 * s,
+            row: 204.0 * s,
+        }
+    }
+
+    fn pitch(&self) -> f32 {
+        self.tile.x + self.gap
+    }
+}
+
+pub struct App {
+    config: Config,
+    remote: Receiver<Remote>,
+    info: ServerInfo,
+    apps: Vec<AppEntry>,
+    /// Indices into `apps` of the recently launched ones.
+    recent: Vec<usize>,
+    scan: Option<Receiver<Vec<AppEntry>>>,
+
+    focus: Focus,
+    overlay: Option<Overlay>,
+    /// Set when the selection moved, so that the view follows it.
+    follow: bool,
+    scroll_y: Glide,
+    scroll_x: [Glide; ROWS],
+    grow: Glide,
+    last_focus: (usize, usize),
+    fading: Option<((usize, usize), Glide)>,
+    typed: (String, f64),
+
+    hub_focused: bool,
+    injector: Option<Injector>,
+
+    gradient: TextureHandle,
+    wallpaper: Option<TextureHandle>,
+    loading: Option<Receiver<Result<ColorImage, String>>>,
+    qr: Option<Qr>,
+
+    clock: (i64, String, String),
+    toast: Option<(String, f64)>,
+    screenshot: Option<Screenshot>,
+}
+
+impl App {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        config: Config,
+        rx: Receiver<Remote>,
+        info: ServerInfo,
+    ) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let (tx, scan) = mpsc::channel();
+        {
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(if model::demo() {
+                    apps::sample()
+                } else {
+                    apps::installed()
+                });
+                ctx.request_repaint();
+            });
+        }
+        let screenshot = std::env::var_os("RUSTY_TV_SCREENSHOT").map(|path| Screenshot {
+            path: path.into(),
+            frames: 0,
+            requested: false,
+            image: Arc::default(),
+        });
+        let view = std::env::var("RUSTY_TV_SCREENSHOT_VIEW").unwrap_or_default();
+        let show_settings = screenshot.is_some() && view == "settings";
+        let overlay = match view.as_str() {
+            "qr" if screenshot.is_some() => Some(Overlay::Pair),
+            "wallpaper" if screenshot.is_some() => Some(Overlay::Wallpaper { reset: false }),
+            _ => None,
+        };
+        let loading = config
+            .wallpaper
+            .clone()
+            .map(|path| wallpaper::load(path, ctx.clone()));
+
+        let mut app = App {
+            remote: rx,
+            apps: apps::builtin(),
+            recent: Vec::new(),
+            scan: Some(scan),
+            focus: Focus::new([1, 0, 1, SETTING_TILES.len()]),
+            overlay,
+            follow: true,
+            scroll_y: Glide::default(),
+            scroll_x: Default::default(),
+            grow: Glide::default(),
+            last_focus: (TOP, 0),
+            fading: None,
+            typed: (String::new(), 0.0),
+            hub_focused: true,
+            injector: None,
+            gradient: draw::gradient_texture(&ctx),
+            wallpaper: None,
+            loading,
+            qr: Qr::new(&info.pair_url),
+            clock: (-1, String::new(), String::new()),
+            toast: None,
+            screenshot,
+            config,
+            info,
+        };
+        app.refresh_recent();
+        app.focus = Focus::new(app.lens());
+        if show_settings {
+            app.focus.set(SETTINGS, 2);
+        }
+        app
+    }
+
+    fn lens(&self) -> [usize; ROWS] {
+        [1, self.recent.len(), self.apps.len(), SETTING_TILES.len()]
+    }
+
+    /// Unknown ids are only hidden, not forgotten: the scan may still be running.
+    fn refresh_recent(&mut self) {
+        self.recent = self
+            .config
+            .recent
+            .iter()
+            .filter_map(|id| self.apps.iter().position(|a| &a.id == id))
+            .collect();
+    }
+
+    fn launch(&mut self, ctx: &Context, index: usize) {
+        let Some(app) = self.apps.get(index) else {
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        if let Err(error) = apps::launch(app) {
+            self.toast = Some((format!("Could not open {}: {error}", app.name), now + 5.0));
+            return;
+        }
+        self.toast = Some((format!("Opening {}", app.name), now + 3.0));
+        let id = app.id.clone();
+        self.config.recent.retain(|r| r != &id);
+        self.config.recent.insert(0, id);
+        self.config.recent.truncate(MAX_RECENT);
+        self.config.save();
+        self.refresh_recent();
+        if self.focus.row == RECENT {
+            self.focus.set(RECENT, 0);
+        }
+        self.follow = true;
+    }
+
+    fn toggle_fullscreen(&self, ctx: &Context) {
+        let now = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!now));
+    }
+
+    fn activate(&mut self, ctx: &Context) {
+        match self.overlay {
+            Some(Overlay::Wallpaper { reset: true }) => {
+                self.loading = None;
+                self.wallpaper = None;
+                self.config.wallpaper = None;
+                self.config.save();
+                self.overlay = None;
+                return;
+            }
+            Some(_) => {
+                self.overlay = None;
+                return;
+            }
+            None => {}
+        }
+        let col = self.focus.col();
+        match self.focus.row {
+            TOP => self.overlay = Some(Overlay::Pair),
+            RECENT => {
+                if let Some(&index) = self.recent.get(col) {
+                    self.launch(ctx, index);
+                }
+            }
+            APPS => self.launch(ctx, col),
+            SETTINGS => match col {
+                0 => self.overlay = Some(Overlay::Pair),
+                1 => self.overlay = Some(Overlay::Wallpaper { reset: false }),
+                7 => self.toggle_fullscreen(ctx),
+                8 => ctx.send_viewport_cmd(ViewportCommand::Close),
+                other => self.change_setting(other),
+            },
+            _ => {}
+        }
+    }
+
+    /// Settings that cycle through their values on every press.
+    fn change_setting(&mut self, tile: usize) {
+        let config = &mut self.config;
+        match tile {
+            2 => config.accent = (config.accent + 1) % ACCENTS.len(),
+            3 => {
+                let now = if config.scale == 0 { 100 } else { config.scale };
+                let next = model::SCALES.iter().copied().find(|&s| s > now);
+                config.scale = next.unwrap_or(model::SCALES[0]);
+            }
+            4 => {
+                config.clock_12h = !config.clock_12h;
+                self.clock.0 = -1;
+            }
+            5 => {
+                config.hide_recent = !config.hide_recent;
+                self.refresh_recent();
+            }
+            6 => config.start_fullscreen = !config.start_fullscreen,
+            _ => return,
+        }
+        if !model::demo() {
+            self.config.save();
+        }
+        self.follow = true;
+    }
+
+    fn accent(&self) -> Color32 {
+        ACCENTS[self.config.accent % ACCENTS.len()].1
+    }
+
+    fn setting_label(&self, tile: usize) -> String {
+        let name = SETTING_TILES[tile].0;
+        let c = &self.config;
+        let on = |yes: bool| if yes { "On" } else { "Off" };
+        let value = match tile {
+            2 => ACCENTS[c.accent % ACCENTS.len()].0.to_string(),
+            3 => format!("{}%", if c.scale == 0 { 100 } else { c.scale }),
+            4 => (if c.clock_12h { "12 h" } else { "24 h" }).to_string(),
+            5 => on(!c.hide_recent).to_string(),
+            6 => on(c.start_fullscreen).to_string(),
+            _ => return name.to_string(),
+        };
+        format!("{name}: {value}")
+    }
+
+    fn step(&mut self, dir: Dir) {
+        match &mut self.overlay {
+            Some(Overlay::Wallpaper { reset }) => match dir {
+                Dir::Left => *reset = false,
+                Dir::Right => *reset = true,
+                _ => {}
+            },
+            Some(Overlay::Pair) => {}
+            None => {
+                self.focus.step(dir, self.lens());
+                self.follow = true;
+            }
+        }
+    }
+
+    fn go_home(&mut self) {
+        self.overlay = None;
+        self.focus = Focus::new(self.lens());
+        self.scroll_x.iter_mut().for_each(|x| x.target = 0.0);
+        self.scroll_y.target = 0.0;
+        self.follow = true;
+    }
+
+    /// Typing on the phone jumps to the app whose name starts with the text.
+    fn type_ahead(&mut self, ctx: &Context, text: &str) {
+        if self.overlay.is_some() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        if now - self.typed.1 > 1.5 {
+            self.typed.0.clear();
+        }
+        self.typed.0.push_str(&text.to_lowercase());
+        self.typed.1 = now;
+        let found = self
+            .apps
+            .iter()
+            .position(|a| a.name.to_lowercase().starts_with(&self.typed.0));
+        if let Some(col) = found {
+            self.focus.set(APPS, col);
+            self.follow = true;
+        }
+    }
+
+    fn handle_key(&mut self, ctx: &Context, key: Key) {
+        match key {
+            Key::Up => self.step(Dir::Up),
+            Key::Down => self.step(Dir::Down),
+            Key::Left => self.step(Dir::Left),
+            Key::Right => self.step(Dir::Right),
+            Key::Ok | Key::Space => self.activate(ctx),
+            Key::Back | Key::Backspace => self.overlay = None,
+            Key::Home => self.go_home(),
+            Key::Tab => {}
+        }
+    }
+
+    fn inject(&mut self, ctx: &Context, event: &Remote) {
+        // Screenshot runs must never prompt for input permissions.
+        if self.screenshot.is_some() {
+            return;
+        }
+        if self.injector.is_none() {
+            self.injector = Injector::new();
+        }
+        match &mut self.injector {
+            Some(injector) => injector.apply(event),
+            None => {
+                let now = ctx.input(|i| i.time);
+                let hint = "Allow Rusty TV to control this computer (Accessibility settings)";
+                self.toast = Some((hint.to_string(), now + 5.0));
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn drain_remote(&mut self, ctx: &Context) {
+        while let Ok(event) = self.remote.try_recv() {
+            match event {
+                Remote::Move { .. } | Remote::Click(_) | Remote::Scroll { .. } => {
+                    self.inject(ctx, &event);
+                }
+                // Home always brings the hub back, or there would be no way out of an app.
+                Remote::Key(Key::Home) if !self.hub_focused => {
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    self.go_home();
+                }
+                Remote::Key(_) | Remote::Text(_) if !self.hub_focused => self.inject(ctx, &event),
+                Remote::Key(key) => self.handle_key(ctx, key),
+                Remote::Text(text) => self.type_ahead(ctx, &text),
+                Remote::ToggleFullscreen => self.toggle_fullscreen(ctx),
+                Remote::Wallpaper(path) => {
+                    self.loading = Some(wallpaper::load(path.clone(), ctx.clone()));
+                    self.config.wallpaper = Some(path);
+                    self.config.save();
+                }
+            }
+        }
+    }
+
+    fn poll_workers(&mut self, ctx: &Context) {
+        if let Some(found) = self.scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.scan = None;
+            self.apps.extend(found);
+            self.refresh_recent();
+            // Start on the recent row if the scan is what made it appear.
+            if self.focus.row == APPS && self.focus.col() == 0 && !self.recent.is_empty() {
+                self.focus.set(RECENT, 0);
+            }
+            self.follow = true;
+        }
+        if let Some(result) = self.loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.loading = None;
+            match result {
+                Ok(image) => {
+                    self.wallpaper =
+                        Some(ctx.load_texture("wallpaper", image, egui::TextureOptions::LINEAR));
+                }
+                Err(error) => {
+                    let now = ctx.input(|i| i.time);
+                    self.toast = Some((format!("Wallpaper failed: {error}"), now + 5.0));
+                }
+            }
+        }
+    }
+
+    fn keyboard(&mut self, ctx: &Context) {
+        use egui::Key as K;
+        let pressed: Vec<(K, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } if !modifiers.command && !modifiers.alt => Some((*key, *repeat)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (key, repeat) in pressed {
+            match key {
+                K::ArrowUp => self.step(Dir::Up),
+                K::ArrowDown => self.step(Dir::Down),
+                K::ArrowLeft => self.step(Dir::Left),
+                K::ArrowRight => self.step(Dir::Right),
+                K::Enter | K::Space if !repeat => self.activate(ctx),
+                K::Escape | K::Backspace => self.overlay = None,
+                K::F11 | K::F if !repeat => self.toggle_fullscreen(ctx),
+                _ => {}
+            }
+        }
+    }
+
+    /// Screen rectangle of a tile before focus scaling.
+    fn tile_rect(&self, l: &Layout, row: usize, slot: usize, col: usize) -> Rect {
+        let y = l.top + slot as f32 * l.row + 40.0 * l.s - self.scroll_y.now;
+        let x = l.margin + col as f32 * l.pitch() - self.scroll_x[row].now;
+        Rect::from_min_size(l.screen.min + vec2(x, y), l.tile)
+    }
+
+    fn address_rect(&self, l: &Layout) -> Rect {
+        Rect::from_min_size(
+            pos2(
+                l.screen.right() - l.margin - 480.0 * l.s,
+                l.screen.top() + 30.0 * l.s,
+            ),
+            vec2(268.0, 48.0) * l.s,
+        )
+    }
+
+    /// Moves the view to the selection and keeps scrolling within bounds.
+    fn scroll(&mut self, ctx: &Context, l: &Layout, rows: &[usize]) {
+        let max_y = (l.top + rows.len() as f32 * l.row + 16.0 * l.s - l.screen.height()).max(0.0);
+        let lens = self.lens();
+        let view = l.screen.width() - 2.0 * l.margin;
+        let max_x = |row: usize| (lens[row] as f32 * l.pitch() - l.gap - view).max(0.0);
+
+        if std::mem::take(&mut self.follow) {
+            let (row, col) = (self.focus.row, self.focus.col());
+            if row == TOP {
+                self.scroll_y.target = 0.0;
+            } else if let Some(slot) = rows.iter().position(|&r| r == row) {
+                let top = slot as f32 * l.row;
+                let bottom = l.top + top + l.row + 16.0 * l.s - l.screen.height();
+                self.scroll_y.target = self.scroll_y.target.max(bottom).min(top);
+                let left = col as f32 * l.pitch();
+                let x = &mut self.scroll_x[row].target;
+                *x = x.max(left + l.tile.x - view).min(left);
+            }
+        }
+
+        // Wheel and trackpad move the view directly, without moving the selection.
+        let (delta, pointer) = ctx.input(|i| (i.smooth_scroll_delta, i.pointer.hover_pos()));
+        if self.overlay.is_none() && delta != egui::Vec2::ZERO {
+            if delta.x.abs() > delta.y.abs() {
+                let hovered = pointer.and_then(|p| {
+                    let y = p.y - l.screen.top() - l.top + self.scroll_y.now;
+                    (y >= 0.0).then(|| rows.get((y / l.row) as usize)).flatten()
+                });
+                if let Some(&row) = hovered {
+                    let x = (self.scroll_x[row].now - delta.x).clamp(0.0, max_x(row));
+                    self.scroll_x[row].jump(x);
+                }
+            } else {
+                let y = (self.scroll_y.now - delta.y).clamp(0.0, max_y);
+                self.scroll_y.jump(y);
+            }
+        }
+
+        self.scroll_y.target = self.scroll_y.target.clamp(0.0, max_y);
+        for &row in rows {
+            let limit = max_x(row);
+            self.scroll_x[row].target = self.scroll_x[row].target.clamp(0.0, limit);
+        }
+    }
+
+    fn animate(&mut self, ctx: &Context) {
+        let current = (self.focus.row, self.focus.col());
+        if current != self.last_focus {
+            self.fading = Some((
+                self.last_focus,
+                Glide {
+                    now: self.grow.now,
+                    target: 0.0,
+                },
+            ));
+            self.grow = Glide {
+                now: 0.0,
+                target: 1.0,
+            };
+            self.last_focus = current;
+        }
+        // Capped so that the first frame after idling does not jump.
+        let dt = ctx.input(|i| i.stable_dt).min(1.0 / 30.0);
+        let ease = 1.0 - (-dt * 16.0).exp();
+        let mut moving = self.scroll_y.tick(ease, 0.5);
+        for x in &mut self.scroll_x {
+            moving |= x.tick(ease, 0.5);
+        }
+        moving |= self.grow.tick(ease, 0.01);
+        if let Some((_, glide)) = &mut self.fading {
+            if glide.tick(ease, 0.01) {
+                moving = true;
+            } else {
+                self.fading = None;
+            }
+        }
+        if moving {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Mouse hover selects, click activates.
+    fn pointer(&mut self, ctx: &Context, l: &Layout, rows: &[usize]) {
+        let (pos, moved, clicked) = ctx.input(|i| {
+            (
+                i.pointer.interact_pos(),
+                i.pointer.delta() != egui::Vec2::ZERO,
+                i.pointer.primary_clicked(),
+            )
+        });
+        let Some(pos) = pos else {
+            return;
+        };
+        if !moved && !clicked {
+            return;
+        }
+
+        if let Some(overlay) = self.overlay {
+            let [close, reset] = overlay_buttons(l);
+            let has_reset = matches!(overlay, Overlay::Wallpaper { .. });
+            if has_reset && (close.contains(pos) || reset.contains(pos)) {
+                self.overlay = Some(Overlay::Wallpaper {
+                    reset: reset.contains(pos),
+                });
+                if clicked {
+                    self.activate(ctx);
+                }
+            } else if clicked
+                && (!overlay_panel(l).contains(pos)
+                    || (!has_reset && close_pair_button(l).contains(pos)))
+            {
+                self.overlay = None;
+            }
+            return;
+        }
+
+        let lens = self.lens();
+        let hit = if self.address_rect(l).contains(pos) {
+            Some((TOP, 0))
+        } else if pos.y < l.screen.top() + l.top {
+            None
+        } else {
+            rows.iter().enumerate().find_map(|(slot, &row)| {
+                let first = self.tile_rect(l, row, slot, 0);
+                if pos.y < first.top() || pos.y > first.bottom() + 36.0 * l.s {
+                    return None;
+                }
+                let offset = pos.x - first.left();
+                let col = (offset / l.pitch()).floor();
+                let inside = offset >= 0.0 && offset - col * l.pitch() <= l.tile.x;
+                (inside && (col as usize) < lens[row]).then_some((row, col as usize))
+            })
+        };
+        if let Some((row, col)) = hit {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            self.focus.set(row, col);
+            if clicked {
+                self.follow = true;
+                self.activate(ctx);
+            }
+        }
+    }
+
+    fn paint_background(&self, p: &egui::Painter, screen: Rect) {
+        let Some(texture) = &self.wallpaper else {
+            draw::backdrop(p, screen, self.accent());
+            return;
+        };
+        // Cover fit: crop the texture, never stretch it.
+        let size = texture.resolution_vec2();
+        let scale = (screen.width() / size.x).max(screen.height() / size.y);
+        let part = screen.size() / (size * scale);
+        let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
+        p.image(texture.id(), screen, uv, Color32::WHITE);
+        draw::fill(p, screen, 0.0, black(120));
+    }
+
+    fn paint_top_bar(&mut self, ctx: &Context, p: &egui::Painter, l: &Layout) {
+        let now = chrono::Local::now();
+        let minute = now.timestamp().div_euclid(60);
+        if minute != self.clock.0 {
+            self.clock = (
+                minute,
+                now.format(if self.config.clock_12h {
+                    "%-I:%M %p"
+                } else {
+                    "%H:%M"
+                })
+                .to_string(),
+                now.format("%A, %-d %B").to_string(),
+            );
+        }
+        let wait = 60.0 - f64::from(now.second()) - f64::from(now.nanosecond()) * 1e-9;
+        ctx.request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
+
+        let s = l.s;
+        let right = l.screen.right() - l.margin;
+        let y = l.screen.top() + 54.0 * s;
+        draw::text(
+            p,
+            pos2(l.screen.left() + l.margin, y),
+            Align2::LEFT_CENTER,
+            "Rusty TV",
+            30.0 * s,
+            TEXT,
+            300.0 * s,
+        );
+        draw::text(
+            p,
+            pos2(right, y - 10.0 * s),
+            Align2::RIGHT_CENTER,
+            &self.clock.1,
+            36.0 * s,
+            TEXT,
+            200.0 * s,
+        );
+        draw::text(
+            p,
+            pos2(right, y + 20.0 * s),
+            Align2::RIGHT_CENTER,
+            &self.clock.2,
+            15.0 * s,
+            white(170),
+            200.0 * s,
+        );
+
+        let selected = self.focus.row == TOP && self.overlay.is_none();
+        let mut pill = self.address_rect(l);
+        if selected {
+            pill = pill.expand(3.0 * s);
+            draw::shadow(p, pill, pill.height() * 0.5, 24.0 * s, 110);
+        }
+        let (back, front) = if selected {
+            (self.accent(), Color32::from_rgb(20, 20, 30))
+        } else {
+            (white(26), TEXT)
+        };
+        draw::fill(p, pill, pill.height() * 0.5, back);
+        // Small QR glyph.
+        let glyph = pill.left_center() + vec2(30.0 * s, 0.0);
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)] {
+            let at = glyph + vec2(x, y) * 5.0 * s;
+            draw::outline(
+                p,
+                Rect::from_center_size(at, vec2(6.0, 6.0) * s),
+                1.0,
+                1.5 * s,
+                front,
+            );
+        }
+        draw::fill(
+            p,
+            Rect::from_center_size(glyph + vec2(5.0, 5.0) * s, vec2(5.0, 5.0) * s),
+            1.0,
+            front,
+        );
+        draw::text(
+            p,
+            pill.left_center() + vec2(52.0 * s, 0.0),
+            Align2::LEFT_CENTER,
+            &format!("{}:{}", self.info.ip, self.info.port),
+            19.0 * s,
+            front,
+            pill.width() - 64.0 * s,
+        );
+    }
+
+    /// `grow` is 0 for an idle tile and 1 for a fully selected one.
+    fn paint_tile(
+        &self,
+        p: &egui::Painter,
+        l: &Layout,
+        rect: Rect,
+        row: usize,
+        col: usize,
+        grow: f32,
+    ) {
+        let s = l.s;
+        let rect = rect.expand2(rect.size() * 0.045 * grow);
+        let corner = 18.0 * s;
+        if grow > 0.0 {
+            draw::shadow(p, rect, corner, 28.0 * s, (105.0 * grow) as u8);
+        }
+        let label = if row == SETTINGS {
+            let icon = SETTING_TILES[col].1;
+            let back = Color32::from_rgba_unmultiplied(120, 125, 165, 70 + (70.0 * grow) as u8);
+            draw::fill(p, rect, corner, back);
+            draw::icon(p, rect.center(), 46.0 * s, icon);
+            if icon == Icon::Color {
+                p.circle_filled(rect.center(), 15.0 * s, self.accent());
+            }
+            self.setting_label(col)
+        } else {
+            let index = if row == RECENT { self.recent[col] } else { col };
+            let app = &self.apps[index];
+            draw::gradient(p, rect, corner, self.gradient.id(), tile_color(&app.name));
+            let initial = app
+                .name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string());
+            draw::text(
+                p,
+                rect.center(),
+                Align2::CENTER_CENTER,
+                initial.as_deref().unwrap_or("?"),
+                56.0 * s,
+                white(235),
+                rect.width(),
+            );
+            app.name.clone()
+        };
+        draw::outline(p, rect, corner, 1.0, white(28));
+        if grow > 0.0 {
+            let ring = self.accent().gamma_multiply(grow.min(1.0));
+            draw::outline(p, rect, corner, 4.0 * s, ring);
+        }
+        draw::text(
+            p,
+            pos2(rect.center().x, rect.bottom() + 16.0 * s),
+            Align2::CENTER_CENTER,
+            &label,
+            16.0 * s,
+            if grow > 0.5 { TEXT } else { white(175) },
+            l.tile.x,
+        );
+    }
+
+    fn paint_rows(&self, p: &egui::Painter, l: &Layout, rows: &[usize]) {
+        let below_bar = Rect::from_min_max(
+            pos2(l.screen.left(), l.screen.top() + l.top - 8.0),
+            l.screen.max,
+        );
+        let p = p.with_clip_rect(below_bar);
+        let lens = self.lens();
+        let selected = (self.focus.row, self.focus.col());
+        let mut focused = None;
+        for (slot, &row) in rows.iter().enumerate() {
+            let first = self.tile_rect(l, row, slot, 0);
+            if first.bottom() + 60.0 * l.s < l.screen.top() + l.top
+                || first.top() - 60.0 * l.s > l.screen.bottom()
+            {
+                continue;
+            }
+            let title = match row {
+                RECENT => "Recent",
+                APPS => "All apps",
+                _ => "Settings",
+            };
+            draw::text(
+                &p,
+                pos2(l.screen.left() + l.margin, first.top() - 24.0 * l.s),
+                Align2::LEFT_CENTER,
+                title,
+                21.0 * l.s,
+                white(220),
+                l.screen.width(),
+            );
+            // Only the columns that can be seen.
+            let start = (self.scroll_x[row].now - l.margin) / l.pitch();
+            let start = start.floor().max(0.0) as usize;
+            let end = ((self.scroll_x[row].now + l.screen.width()) / l.pitch()).ceil() as usize;
+            for col in start..end.min(lens[row]) {
+                let rect = self.tile_rect(l, row, slot, col);
+                if (row, col) == selected && self.overlay.is_none() {
+                    focused = Some(rect);
+                    continue;
+                }
+                let grow = match &self.fading {
+                    Some((at, glide)) if *at == (row, col) => glide.now,
+                    _ => 0.0,
+                };
+                self.paint_tile(&p, l, rect, row, col, grow);
+            }
+        }
+        // Painted last so that it overlaps its neighbours.
+        if let Some(rect) = focused {
+            self.paint_tile(&p, l, rect, selected.0, selected.1, self.grow.now);
+        }
+    }
+
+    fn paint_overlay(&self, p: &egui::Painter, l: &Layout, overlay: Overlay) {
+        let s = l.s;
+        let panel = overlay_panel(l);
+        draw::fill(p, l.screen, 0.0, black(170));
+        draw::shadow(p, panel, 28.0 * s, 60.0 * s, 160);
+        draw::fill(
+            p,
+            panel,
+            28.0 * s,
+            Color32::from_rgba_unmultiplied(34, 34, 48, 244),
+        );
+        draw::outline(p, panel, 28.0 * s, 1.0, white(34));
+
+        let qr_center = pos2(panel.left() + 220.0 * s, panel.center().y);
+        match &self.qr {
+            Some(qr) => qr.paint(p, qr_center, 360.0 * s),
+            None => {
+                draw::text(
+                    p,
+                    qr_center,
+                    Align2::CENTER_CENTER,
+                    "QR unavailable",
+                    18.0 * s,
+                    TEXT,
+                    360.0 * s,
+                );
+            }
+        }
+
+        let x = panel.left() + 440.0 * s;
+        let width = panel.right() - x - 32.0 * s;
+        let line = |y: f32, content: &str, size: f32, color: Color32| {
+            draw::text(
+                p,
+                pos2(x, panel.top() + y * s),
+                Align2::LEFT_CENTER,
+                content,
+                size * s,
+                color,
+                width,
+            );
+        };
+        let [close, reset] = overlay_buttons(l);
+        let button = |rect: Rect, label: &str, selected: bool| {
+            let (back, front) = if selected {
+                (self.accent(), Color32::from_rgb(20, 20, 30))
+            } else {
+                (white(28), TEXT)
+            };
+            draw::fill(p, rect, rect.height() * 0.5, back);
+            draw::text(
+                p,
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                17.0 * s,
+                front,
+                rect.width(),
+            );
+        };
+        let address = format!("http://{}:{}", self.info.ip, self.info.port);
+        match overlay {
+            Overlay::Pair => {
+                line(72.0, "Phone remote", 34.0, TEXT);
+                line(
+                    124.0,
+                    "Scan the code with your phone camera,",
+                    18.0,
+                    white(190),
+                );
+                line(
+                    150.0,
+                    "or type this address into a browser:",
+                    18.0,
+                    white(190),
+                );
+                line(204.0, &address, 26.0, TEXT);
+                line(254.0, "PIN", 16.0, white(150));
+                line(294.0, &self.info.pin, 46.0, TEXT);
+                button(close_pair_button(l), "Close", true);
+            }
+            Overlay::Wallpaper { reset: selected } => {
+                line(72.0, "Wallpaper", 34.0, TEXT);
+                line(
+                    124.0,
+                    "Scan the code and upload a picture",
+                    18.0,
+                    white(190),
+                );
+                line(150.0, "from your phone.", 18.0, white(190));
+                line(204.0, &address, 26.0, TEXT);
+                line(254.0, "PIN", 16.0, white(150));
+                line(294.0, &self.info.pin, 46.0, TEXT);
+                button(close, "Close", !selected);
+                button(reset, "Reset to default", selected);
+            }
+        }
+    }
+
+    fn paint_toast(&mut self, ctx: &Context, p: &egui::Painter, l: &Layout) {
+        let now = ctx.input(|i| i.time);
+        if self.toast.as_ref().is_some_and(|t| t.1 <= now) {
+            self.toast = None;
+        }
+        let Some((message, until)) = &self.toast else {
+            return;
+        };
+        ctx.request_repaint_after(Duration::from_secs_f64(until - now));
+        let center = pos2(l.screen.center().x, l.screen.bottom() - 40.0 * l.s);
+        // Sized to the message, within the screen.
+        let width = l.screen.width() - 2.0 * l.margin;
+        let galley = draw::line(p, message, 17.0 * l.s, TEXT, width - 40.0 * l.s);
+        let pill = Rect::from_center_size(center, vec2(galley.size().x + 40.0 * l.s, 44.0 * l.s));
+        draw::fill(
+            p,
+            pill,
+            pill.height() * 0.5,
+            Color32::from_rgba_unmultiplied(20, 20, 30, 235),
+        );
+        let at = Align2::CENTER_CENTER.anchor_size(center, galley.size());
+        p.galley(at.min, galley, TEXT);
+    }
+
+    fn take_screenshot(&mut self, ctx: &Context) {
+        let ready =
+            self.scan.is_none() && self.loading.is_none() && self.grow.now == self.grow.target;
+        let Some(shot) = &mut self.screenshot else {
+            return;
+        };
+        let image = shot.image.lock().ok().and_then(|mut i| i.take());
+        if let Some(image) = image {
+            let bytes: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+            let [w, h] = image.resolution().map(|v| v as u32);
+            if let Err(error) =
+                image::save_buffer(&shot.path, &bytes, w, h, image::ExtendedColorType::Rgba8)
+            {
+                eprintln!("screenshot failed: {error}");
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        shot.frames += 1;
+        if !shot.requested && shot.frames >= SCREENSHOT_AFTER && ready {
+            shot.requested = true;
+            let slot = shot.image.clone();
+            let repaint = ctx.clone();
+            ctx.request_screenshot(move |image| {
+                if let Ok(mut slot) = slot.lock() {
+                    *slot = Some(image);
+                }
+                repaint.request_repaint();
+            });
+        }
+        ctx.request_repaint();
+    }
+}
+
+impl eframe::App for App {
+    /// Also runs while the window is hidden behind a launched app, which is
+    /// exactly when the phone remote is needed most.
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.hub_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        self.poll_workers(ctx);
+        self.drain_remote(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let layout = Layout::new(ui.max_rect(), self.config.scale);
+        self.keyboard(&ctx);
+
+        let rows: &[usize] = if self.recent.is_empty() {
+            &[APPS, SETTINGS]
+        } else {
+            &[RECENT, APPS, SETTINGS]
+        };
+        self.focus.clamp(self.lens());
+        self.scroll(&ctx, &layout, rows);
+        self.pointer(&ctx, &layout, rows);
+        self.animate(&ctx);
+
+        let painter = ui.painter().clone();
+        self.paint_background(&painter, layout.screen);
+        self.paint_rows(&painter, &layout, rows);
+        self.paint_top_bar(&ctx, &painter, &layout);
+        if let Some(overlay) = self.overlay {
+            self.paint_overlay(&painter, &layout, overlay);
+        }
+        self.paint_toast(&ctx, &painter, &layout);
+        self.take_screenshot(&ctx);
+    }
+}
+
+fn overlay_panel(l: &Layout) -> Rect {
+    Rect::from_center_size(l.screen.center(), vec2(880.0, 440.0) * l.s)
+}
+
+/// Close and reset buttons of the wallpaper overlay.
+fn overlay_buttons(l: &Layout) -> [Rect; 2] {
+    let panel = overlay_panel(l);
+    let at = |x: f32, w: f32| {
+        Rect::from_min_size(
+            pos2(panel.left() + x * l.s, panel.bottom() - 90.0 * l.s),
+            vec2(w, 46.0) * l.s,
+        )
+    };
+    [at(440.0, 140.0), at(596.0, 210.0)]
+}
+
+fn close_pair_button(l: &Layout) -> Rect {
+    overlay_buttons(l)[0]
+}
+
+/// Brand colours for the web apps, otherwise a hue derived from the name.
+fn tile_color(name: &str) -> Color32 {
+    match name {
+        "YouTube" => return Color32::from_rgb(232, 40, 45),
+        "Spotify" => return Color32::from_rgb(30, 200, 90),
+        "Voyo" => return Color32::from_rgb(125, 70, 235),
+        "Netflix" => return Color32::from_rgb(170, 12, 20),
+        _ => {}
+    }
+    // FNV-1a.
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    egui::ecolor::Hsva::new((hash % 360) as f32 / 360.0, 0.8, 0.25, 1.0).into()
+}
