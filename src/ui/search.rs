@@ -1,5 +1,5 @@
 //! The search panel: apps and settings by name.
-use super::draw::{self, black, white, Icon, TEXT};
+use super::draw::{self, white, Icon, TEXT};
 use super::focus::SETTINGS;
 use super::{App, Layout, Overlay, SETTING_TILES};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect};
@@ -139,10 +139,14 @@ impl App {
         }
     }
 
+    /// The row of the picked result, counted from the top of the panel.
+    pub(super) fn search_slot(&self) -> usize {
+        self.search.pick - first_visible(self.search.pick)
+    }
+
     pub(super) fn paint_search(&self, p: &egui::Painter, l: &Layout) {
         let s = l.s;
         let panel = panel(l);
-        draw::fill(p, l.screen, 0.0, black(170));
         draw::shadow(p, panel, 28.0 * s, 60.0 * s, 160);
         draw::fill(
             p,
@@ -193,18 +197,12 @@ impl App {
             return;
         }
         let first = first_visible(self.search.pick);
-        for (slot, (index, &hit)) in hits
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(VISIBLE)
-            .enumerate()
-        {
+        // One highlight that glides from row to row.
+        let lit = result_rect(l, 0).translate(vec2(0.0, self.pick.now * 62.0 * s));
+        draw::fill(p, lit, 14.0 * s, white(30));
+        draw::outline(p, lit, 14.0 * s, 2.0 * s, self.accent());
+        for (slot, &hit) in hits.iter().skip(first).take(VISIBLE).enumerate() {
             let row = result_rect(l, slot);
-            if index == self.search.pick {
-                draw::fill(p, row, 14.0 * s, white(30));
-                draw::outline(p, row, 14.0 * s, 2.0 * s, self.accent());
-            }
             let mark = row.left_center() + vec2(34.0 * s, 0.0);
             let (name, kind) = match hit {
                 Hit::App(app) => {

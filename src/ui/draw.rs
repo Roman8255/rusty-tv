@@ -141,6 +141,7 @@ pub enum Icon {
     Recent,
     Start,
     Search,
+    Motion,
     // Brand marks for the built-in web apps.
     YouTube,
     Spotify,
@@ -162,6 +163,12 @@ pub fn icon_in(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32) {
         p.line_segment([c + vec2(a.0, a.1) * h, c + vec2(b.0, b.1) * h], stroke);
     };
     match kind {
+        Icon::Motion => {
+            p.circle_stroke(c + vec2(h * 0.35, 0.0), h * 0.55, stroke);
+            line((-1.0, -0.35), (-0.45, -0.35));
+            line((-1.15, 0.0), (-0.45, 0.0));
+            line((-1.0, 0.35), (-0.45, 0.35));
+        }
         Icon::Search => {
             p.circle_stroke(c - vec2(h, h) * 0.18, h * 0.66, stroke);
             line((0.3, 0.3), (0.85, 0.85));

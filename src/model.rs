@@ -81,6 +81,8 @@ pub struct Config {
     pub scale: u32,
     pub clock_12h: bool,
     pub hide_recent: bool,
+    /// Everything jumps instead of gliding.
+    pub no_animations: bool,
     pub start_fullscreen: bool,
     /// Port of the web remote; 0 means `DEFAULT_PORT`.
     pub port: u16,

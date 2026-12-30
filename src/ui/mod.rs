@@ -28,7 +28,7 @@ use std::time::Duration;
 const MAX_RECENT: usize = 10;
 const SCREENSHOT_AFTER: u32 = 60;
 
-const SETTING_TILES: [(&str, Icon); 10] = [
+const SETTING_TILES: [(&str, Icon); 11] = [
     ("Phone remote", Icon::Remote),
     ("Wallpaper", Icon::Picture),
     ("Accent color", Icon::Color),
@@ -36,6 +36,7 @@ const SETTING_TILES: [(&str, Icon); 10] = [
     ("Clock", Icon::Clock),
     ("Recent row", Icon::Recent),
     ("Start full screen", Icon::Start),
+    ("Animations", Icon::Motion),
     ("Port", Icon::Remote),
     ("Full screen", Icon::Fullscreen),
     ("Quit", Icon::Power),
@@ -174,6 +175,12 @@ pub struct App {
     fading: Option<((usize, usize), Glide)>,
     search: search::Search,
     switcher: switcher::Switcher,
+    /// How far the panel on screen has opened, and which one it is; kept while
+    /// it closes.
+    popup: Glide,
+    shown: Option<Overlay>,
+    /// The highlight in search and in the switcher, in list positions.
+    pick: Glide,
     /// Apps opened from here that may still be running, newest first.
     running: Vec<(String, Process)>,
 
@@ -259,6 +266,9 @@ impl App {
             fading: None,
             search: Default::default(),
             switcher: Default::default(),
+            popup: Glide::default(),
+            shown: None,
+            pick: Glide::default(),
             running: Vec::new(),
             hub_focused: true,
             injector: None,
@@ -418,9 +428,9 @@ impl App {
             SETTINGS => match col {
                 0 => self.overlay = Some(Overlay::Pair),
                 1 => self.overlay = Some(Overlay::Wallpaper { reset: false }),
-                7 => self.change_port(ctx),
-                8 => self.toggle_fullscreen(ctx),
-                9 => ctx.send_viewport_cmd(ViewportCommand::Close),
+                8 => self.change_port(ctx),
+                9 => self.toggle_fullscreen(ctx),
+                10 => ctx.send_viewport_cmd(ViewportCommand::Close),
                 other => self.change_setting(other),
             },
             _ => {}
@@ -446,6 +456,7 @@ impl App {
                 self.refresh_recent();
             }
             6 => config.start_fullscreen = !config.start_fullscreen,
+            7 => config.no_animations = !config.no_animations,
             _ => return,
         }
         if !model::demo() {
@@ -491,7 +502,8 @@ impl App {
             4 => (if c.clock_12h { "12 h" } else { "24 h" }).to_string(),
             5 => on(!c.hide_recent).to_string(),
             6 => on(c.start_fullscreen).to_string(),
-            7 => self.info.port.to_string(),
+            7 => on(!c.no_animations).to_string(),
+            8 => self.info.port.to_string(),
             _ => return name.to_string(),
         };
         format!("{name}: {value}")
@@ -871,12 +883,30 @@ impl App {
         }
         // Capped so that the first frame after idling does not jump.
         let dt = ctx.input(|i| i.stable_dt).min(1.0 / 30.0);
-        let ease = 1.0 - (-dt * 16.0).exp();
+        // With animations off every glide arrives at once.
+        let off = self.config.no_animations;
+        let ease = if off { 1.0 } else { 1.0 - (-dt * 16.0).exp() };
+        // A screenshot must not catch a panel half open.
+        let popup_ease = if self.screenshot.is_some() { 1.0 } else { ease };
+        if let Some(overlay) = self.overlay {
+            if self.shown != Some(overlay) {
+                self.shown = Some(overlay);
+                self.popup.now = 0.0;
+                self.pick.jump(self.picked());
+            }
+        }
+        self.popup.target = if self.overlay.is_some() { 1.0 } else { 0.0 };
+        self.pick.target = self.picked();
         let mut moving = self.scroll_y.tick(ease, 0.5);
         for x in &mut self.scroll_x {
             moving |= x.tick(ease, 0.5);
         }
         moving |= self.grow.tick(ease, 0.01);
+        moving |= self.popup.tick(popup_ease, 0.01);
+        moving |= self.pick.tick(ease, 0.01);
+        if self.overlay.is_none() && self.popup.now == 0.0 {
+            self.shown = None;
+        }
         if let Some((_, glide)) = &mut self.fading {
             if glide.tick(ease, 0.01) {
                 moving = true;
@@ -886,6 +916,34 @@ impl App {
         }
         if moving {
             ctx.request_repaint();
+        }
+    }
+
+    /// Where the highlight of the open list belongs.
+    fn picked(&self) -> f32 {
+        match self.overlay {
+            Some(Overlay::Search) => self.search_slot() as f32,
+            Some(Overlay::Switcher) => self.switcher_slot() as f32,
+            _ => self.pick.now,
+        }
+    }
+
+    /// The open (or closing) panel: it fades in while rising a little. Only the
+    /// opacity and position change, so this costs no more than drawing it still.
+    fn paint_popup(&self, p: &egui::Painter, l: &Layout) {
+        let Some(overlay) = self.shown else {
+            return;
+        };
+        let t = self.popup.now;
+        draw::fill(p, l.screen, 0.0, black((170.0 * t) as u8));
+        let mut p = p.clone();
+        p.multiply_opacity(t);
+        let mut l = *l;
+        l.screen = l.screen.translate(vec2(0.0, (1.0 - t) * 28.0 * l.s));
+        match overlay {
+            Overlay::Search => self.paint_search(&p, &l),
+            Overlay::Switcher => self.paint_switcher(&p, &l),
+            other => self.paint_overlay(&p, &l, other),
         }
     }
 
@@ -1301,7 +1359,6 @@ impl App {
     fn paint_overlay(&self, p: &egui::Painter, l: &Layout, overlay: Overlay) {
         let s = l.s;
         let panel = overlay_panel(l);
-        draw::fill(p, l.screen, 0.0, black(170));
         draw::shadow(p, panel, 28.0 * s, 60.0 * s, 160);
         draw::fill(
             p,
@@ -1489,13 +1546,7 @@ impl eframe::App for App {
         self.paint_background(&painter, layout.screen);
         self.paint_rows(&painter, &layout, rows);
         self.paint_top_bar(&ctx, &painter, &layout);
-        if self.overlay == Some(Overlay::Search) {
-            self.paint_search(&painter, &layout);
-        } else if self.overlay == Some(Overlay::Switcher) {
-            self.paint_switcher(&painter, &layout);
-        } else if let Some(overlay) = self.overlay {
-            self.paint_overlay(&painter, &layout, overlay);
-        }
+        self.paint_popup(&painter, &layout);
         self.paint_toast(&ctx, &painter, &layout);
         self.take_screenshot(&ctx);
     }

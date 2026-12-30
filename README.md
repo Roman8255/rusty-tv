@@ -57,6 +57,7 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 - **The mouse cursor stays out of the way:** it hides when you use the arrows or leave the trackpad alone.
 - **Open apps switcher** (the Apps button on the phone, or `Tab`): jump between apps, close one, or return to the home screen.
   Web apps open full screen, each in its own browser profile, so you sign in once inside Rusty TV.
+- **Light animations** for cards, lists and panels; switch them off in Settings for a slow computer.
 - **Full screen** with `F` / `F11`, a setting to start that way, or `--fullscreen`.
 
 ## Run

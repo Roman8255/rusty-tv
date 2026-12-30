@@ -1,5 +1,5 @@
 //! The open apps, side by side, like Command-Tab.
-use super::draw::{self, black, white, TEXT};
+use super::draw::{self, white, TEXT};
 use super::{App, Layout, Overlay};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect, ViewportCommand};
 
@@ -172,10 +172,14 @@ impl App {
         }
     }
 
+    /// The place of the picked card among those shown.
+    pub(super) fn switcher_slot(&self) -> usize {
+        self.switcher.pick - first_visible(self.switcher.pick)
+    }
+
     pub(super) fn paint_switcher(&self, p: &egui::Painter, l: &Layout) {
         let s = l.s;
         let panel = panel(l);
-        draw::fill(p, l.screen, 0.0, black(170));
         draw::shadow(p, panel, 28.0 * s, 60.0 * s, 160);
         draw::fill(
             p,
@@ -231,14 +235,6 @@ impl App {
             let (id, _) = &self.running[first + slot];
             let rect = card(l, slot, shown);
             draw::fill(p, rect, 16.0 * s, white(18));
-            if first + slot == pick {
-                let width = if self.switcher.mode == Mode::Cards {
-                    4.0
-                } else {
-                    1.5
-                };
-                draw::outline(p, rect, 16.0 * s, width * s, self.accent());
-            }
             if let Some(index) = self.apps.iter().position(|a| &a.id == id) {
                 self.paint_mark(p, l, rect.center() - vec2(0.0, 18.0 * s), index);
             }
@@ -250,6 +246,15 @@ impl App {
                 rect.width() - 16.0 * s,
             );
         }
+
+        // One ring that glides from card to card.
+        let ring = card(l, 0, shown).translate(vec2(self.pick.now * 234.0 * s, 0.0));
+        let width = if self.switcher.mode == Mode::Cards {
+            4.0
+        } else {
+            1.5
+        };
+        draw::outline(p, ring, 16.0 * s, width * s, self.accent());
 
         let draw_button = |rect: Rect, content: &str, selected: bool| {
             let (back, front) = if selected {
