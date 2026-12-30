@@ -3,6 +3,7 @@ use super::draw::{self, white, TEXT};
 use super::{App, Layout, Overlay};
 use crate::system::Power;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect};
+use std::path::PathBuf;
 
 /// Choices visible at once.
 const VISIBLE: usize = 6;
@@ -23,6 +24,7 @@ pub enum Action {
     Power(Power),
     SleepTimer(u32),
     Quit,
+    OpenFile(PathBuf),
 }
 
 #[derive(Default)]

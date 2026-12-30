@@ -89,6 +89,7 @@ impl App {
             Action::AskPower(what) => return self.ask_power(what),
             Action::Power(what) => return self.do_power(ctx, what),
             Action::SleepTimer(minutes) => return self.set_sleep_timer(ctx, minutes),
+            Action::OpenFile(path) => return self.open_file(ctx, &path),
             Action::Quit => return ctx.send_viewport_cmd(ViewportCommand::Close),
             Action::Open(id) => {
                 if let Some(index) = self.apps.iter().position(|a| a.id == id) {

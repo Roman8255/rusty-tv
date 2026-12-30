@@ -71,6 +71,9 @@ impl Injector {
             Remote::ToggleFullscreen
             | Remote::AddApp { .. }
             | Remote::OpenLink(_)
+            | Remote::Clipboard(_)
+            | Remote::Message(_)
+            | Remote::File(_)
             | Remote::Wallpaper(_) => {}
         }
     }

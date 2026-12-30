@@ -80,6 +80,12 @@ pub enum Remote {
     },
     /// Show a web page on the TV.
     OpenLink(String),
+    /// Put text on the computer's clipboard.
+    Clipboard(String),
+    /// Show a note on the TV.
+    Message(String),
+    /// A file from the phone was saved here.
+    File(PathBuf),
     /// A new wallpaper was uploaded and saved at this path.
     Wallpaper(PathBuf),
 }

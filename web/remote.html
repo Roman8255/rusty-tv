@@ -121,7 +121,7 @@
       <input id="type" type="text" placeholder="Tap here to type" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="enter">
       <div class="row"><button data-key="backspace" data-repeat>Backspace</button><button data-key="enter">Enter</button></div>
       <div class="row"><button data-key="tab">Tab</button><button data-key="space" data-repeat>Space</button><button data-key="back">Esc</button></div>
-      <p class="msg">Text appears on the TV as you type.</p>
+      <p class="msg">Text appears on the TV as you type. To speak instead, use the microphone on your phone's keyboard.</p>
     </section>
 
     <section id="more" hidden>
@@ -134,6 +134,15 @@
         <input name="url" type="text" inputmode="url" placeholder="https://..." aria-label="App address" autocapitalize="none" required>
         <button class="primary">Add web app</button>
       </form>
+      <form class="card" data-send="note">
+        <input name="s" type="text" maxlength="1000" placeholder="Message to show on the TV" aria-label="Message" required>
+        <button class="primary">Show on TV</button>
+      </form>
+      <form class="card" data-send="clip">
+        <input name="s" type="text" maxlength="1000" placeholder="Text for the computer's clipboard" aria-label="Clipboard text" required>
+        <button class="primary">Copy to computer</button>
+      </form>
+      <label class="filebtn">Send a file to the computer<input id="send" type="file" hidden></label>
       <div class="msg" id="moremsg"></div>
     </section>
 
@@ -429,6 +438,20 @@ field.addEventListener("keydown", e => {
     send({ t: "key", k: e.key.toLowerCase() });
     resetTyping();
   }
+});
+
+$("send").addEventListener("change", async () => {
+  const file = $("send").files[0];
+  if (!file) return;
+  moremsg("Sending " + file.name);
+  try {
+    const r = await fetch("/file", { method: "POST", body: file,
+      headers: { "X-Rusty-Token": store.get(), "X-Rusty-Name": encodeURIComponent(file.name) } });
+    if (r.status === 401) unpair();
+    else if (r.ok) moremsg("Saved in Downloads/Rusty TV.", "good");
+    else moremsg((await r.json()).error || "Upload failed.", "bad");
+  } catch { moremsg("Upload failed.", "bad"); }
+  $("send").value = "";
 });
 
 // ---------- wallpaper ----------

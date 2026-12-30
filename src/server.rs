@@ -26,6 +26,7 @@ const PAGE: &str = include_str!("../web/remote.html");
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_WS_MESSAGE: usize = 4 * 1024;
 const MAX_UPLOAD: usize = 15 * 1024 * 1024;
+const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_SIDE: u32 = 10_000;
 const MAX_PIXELS: u64 = 40_000_000;
 const MAX_TEXT_CHARS: usize = 1000;
@@ -574,11 +575,12 @@ fn handle(stream: TcpStream, shared: &Shared) {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/" | "/index.html") => serve_page(&mut conn, &host),
         ("GET", "/ws") => websocket(conn, req, shared),
-        ("POST", "/pair" | "/wallpaper") if !origin_matches(&req) => {
+        ("POST", "/pair" | "/wallpaper" | "/file") if !origin_matches(&req) => {
             refuse(&mut conn, "403 Forbidden", "bad origin")
         }
         ("POST", "/pair") => pair(&mut conn, req, shared),
         ("POST", "/wallpaper") => wallpaper(&mut conn, req, shared),
+        ("POST", "/file") => file(&mut conn, req, shared),
         _ => refuse(&mut conn, "404 Not Found", "not found"),
     }
 }
@@ -699,6 +701,78 @@ fn wallpaper(conn: &mut Timed, req: Request, shared: &Shared) {
         }
         Err(SaveError::Disk) => refuse(conn, "500 Internal Server Error", "could not save"),
     }
+}
+
+// ---------------------------------------------------------------- files
+
+/// `%XX` escapes, as `encodeURIComponent` writes them.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .filter(|_| bytes[i] == b'%')
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Saves a file of any size straight to disk.
+fn file(conn: &mut Timed, req: Request, shared: &Shared) {
+    let authorised = req
+        .header("x-rusty-token")
+        .is_some_and(|t| constant_time_eq(&shared.token, t));
+    if !authorised {
+        return refuse(conn, "401 Unauthorized", "not paired");
+    }
+    let Some(len) = req
+        .header("content-length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|_| req.header("transfer-encoding").is_none())
+    else {
+        return refuse(conn, "411 Length Required", "no length");
+    };
+    if len > MAX_FILE {
+        return refuse(conn, "413 Content Too Large", "files up to 4 GB");
+    }
+    if shared.uploading.swap(true, Ordering::AcqRel) {
+        return refuse(conn, "503 Service Unavailable", "another upload is running");
+    }
+    let _guard = UploadGuard(&shared.uploading);
+    let name = percent_decode(req.header("x-rusty-name").unwrap_or_default());
+    let name = crate::files::safe_name(&name);
+    // No total deadline for a film; a phone that goes quiet is still dropped.
+    conn.deadline = None;
+    let dir = if cfg!(test) {
+        shared.dir.join("inbox")
+    } else {
+        crate::files::inbox()
+    };
+    let Ok((path, mut out)) = crate::files::create_new(&dir, &name) else {
+        return refuse(conn, "500 Internal Server Error", "could not save");
+    };
+    let mut body = Cursor::new(req.rest).chain(&mut *conn).take(len);
+    let written = io::copy(&mut body, &mut out);
+    if written.ok() != Some(len) {
+        drop(out);
+        let _ = std::fs::remove_file(&path);
+        return refuse(conn, "400 Bad Request", "the upload broke off");
+    }
+    shared.send(Remote::File(path));
+    reply_json(conn, "200 OK", json!({ "ok": true }));
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -836,6 +910,22 @@ fn parse_command(text: &str) -> Option<Command> {
             }
         }
         "open" => Remote::OpenLink(web_address(v.get("url")?.as_str()?)?),
+        "clip" | "note" => {
+            let s = v.get("s")?.as_str()?;
+            let s: String = s
+                .chars()
+                .filter(|&c| !c.is_control() || c == '\n')
+                .take(MAX_TEXT_CHARS)
+                .collect();
+            if s.trim().is_empty() {
+                return None;
+            }
+            if v.get("t")? == "clip" {
+                Remote::Clipboard(s)
+            } else {
+                Remote::Message(s)
+            }
+        }
         _ => return None,
     };
     Some(Command::Event(event))
@@ -1430,5 +1520,31 @@ mod tests {
         forget_pairing(&old.dir).expect("forget");
         assert_ne!(first.0, again(&old.dir).0);
         old.woken = Arc::default();
+    }
+
+    #[test]
+    fn a_paired_phone_can_send_a_file_and_nobody_else() {
+        let server = Server::new();
+        let host = server.host();
+        let send = |token: &str| {
+            let mut stream = TcpStream::connect(&host).expect("connect");
+            let body = "hello";
+            let request = format!(
+                "POST /file HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+                 X-Rusty-Token: {token}\r\nX-Rusty-Name: ..%2Fno%20te.txt\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(request.as_bytes()).expect("send");
+            let mut reply = String::new();
+            let _ = stream.read_to_string(&mut reply);
+            reply
+        };
+        assert!(send(&"0".repeat(64)).starts_with("HTTP/1.1 401"));
+        assert!(send(server.token()).starts_with("HTTP/1.1 200"));
+        let saved = server.dir.join("inbox").join("no te.txt");
+        assert_eq!(std::fs::read_to_string(saved).expect("saved"), "hello");
+        let got = server.rx.recv_timeout(Duration::from_secs(2));
+        assert!(matches!(got, Ok(Remote::File(_))));
     }
 }

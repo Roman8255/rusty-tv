@@ -28,6 +28,38 @@ pub fn run(command: &[String]) -> io::Result<()> {
     Ok(())
 }
 
+/// Opens a file or a settings page with whatever the system uses for it.
+pub fn open(what: &str) -> Line {
+    if cfg!(target_os = "macos") {
+        line(&["open", what])
+    } else if cfg!(windows) {
+        line(&["explorer", what])
+    } else {
+        line(&["xdg-open", what])
+    }
+}
+
+/// A desktop notification, for when Rusty TV is behind another window.
+pub fn notify(text: &str) -> Option<Line> {
+    if cfg!(target_os = "macos") {
+        // The text is an argument, never part of the script.
+        Some(line(&[
+            "osascript",
+            "-e",
+            "on run argv",
+            "-e",
+            "display notification (item 1 of argv) with title \"Rusty TV\"",
+            "-e",
+            "end run",
+            text,
+        ]))
+    } else if cfg!(windows) {
+        None
+    } else {
+        Some(line(&["notify-send", "--", "Rusty TV", text]))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Power {
     Sleep,

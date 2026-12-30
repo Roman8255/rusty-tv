@@ -238,3 +238,18 @@ fn every_profile_has_its_own_favourites() {
     tv.press_setting("Profile");
     assert_eq!(tv.app.config.favorites, ["web:voyo"]);
 }
+
+#[test]
+fn a_received_film_is_offered_but_not_opened_and_notes_are_shown() {
+    let mut tv = Tv::new();
+    tv.remote
+        .send(Remote::File("/tmp/x/film.mp4".into()))
+        .unwrap();
+    assert!(tv.sees("File received"));
+    assert_eq!(tv.app.menu.items[tv.app.menu.pick].1, menu::Action::Close);
+    tv.app.overlay = None;
+    tv.remote
+        .send(Remote::Message("Dinner is ready".into()))
+        .unwrap();
+    assert!(tv.sees("Dinner is ready"));
+}

@@ -4,6 +4,7 @@
 //! focus never competes with the TV-style selection.
 mod draw;
 mod focus;
+mod inbox;
 mod kids;
 mod library;
 mod menu;
@@ -843,6 +844,9 @@ impl App {
                 Remote::ToggleFullscreen => self.toggle_fullscreen(ctx),
                 Remote::AddApp { name, url } => self.add_web_app(ctx, name, url),
                 Remote::OpenLink(url) => self.open_link(ctx, url),
+                Remote::Clipboard(text) => self.copy(ctx, text),
+                Remote::Message(text) => self.show_note(ctx, text),
+                Remote::File(path) => self.received(ctx, path),
                 Remote::Wallpaper(path) => {
                     self.loading = Some(wallpaper::load(path.clone(), ctx.clone()));
                     self.config.wallpaper = Some(path);
