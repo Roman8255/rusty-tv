@@ -849,7 +849,8 @@ impl App {
         }
         let label = if row == SETTINGS {
             let icon = SETTING_TILES[col].1;
-            let back = Color32::from_rgba_unmultiplied(120, 125, 165, 70 + (70.0 * grow) as u8);
+            let lift = (36.0 * grow) as u8;
+            let back = Color32::from_rgb(52 + lift, 53 + lift, 70 + lift);
             draw::fill(p, rect, corner, back);
             draw::icon(p, rect.center(), 46.0 * s, icon);
             if icon == Icon::Color {
@@ -952,6 +953,14 @@ impl App {
             let start = (self.scroll_x[row].now - l.margin) / l.pitch();
             let start = start.floor().max(0.0) as usize;
             let end = ((self.scroll_x[row].now + l.screen.width()) / l.pitch()).ceil() as usize;
+            // Shadows first, so none falls on a neighbouring card.
+            for col in start..end.min(lens[row]) {
+                if row == RECENT && self.recent.is_empty() {
+                    break;
+                }
+                let rect = self.tile_rect(l, row, slot, col);
+                draw::shadow(&p, rect, 18.0 * l.s, 22.0 * l.s, 170);
+            }
             for col in start..end.min(lens[row]) {
                 let rect = self.tile_rect(l, row, slot, col);
                 if (row, col) == selected && self.overlay.is_none() {
