@@ -154,3 +154,21 @@ fn power_asks_first_and_the_timer_and_autostart_toggle() {
     tv.press_setting("Start with computer");
     assert!(!tv.app.config.autostart);
 }
+
+#[test]
+fn the_screensaver_starts_when_idle_and_the_first_press_only_wakes() {
+    let mut tv = Tv::new();
+    tv.press_setting("Theme");
+    tv.press_setting("Screensaver");
+    assert_eq!((tv.app.config.theme, tv.app.config.screensaver), (1, 2));
+    tv.draw();
+    tv.app.last_input -= 121.0;
+    let ctx = tv.ctx.clone();
+    tv.app.tick_saver(&ctx);
+    assert!(tv.app.saver);
+    let focus = tv.app.focus;
+    tv.remote.send(Remote::Key(Key::Down)).unwrap();
+    tv.draw();
+    assert!(!tv.app.saver);
+    assert_eq!(tv.app.focus, focus);
+}

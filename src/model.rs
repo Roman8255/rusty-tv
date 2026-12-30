@@ -131,6 +131,9 @@ pub struct Config {
     pub web_apps: Vec<WebApp>,
     /// Start with the computer.
     pub autostart: bool,
+    /// Minutes until the screensaver; 0 is off.
+    pub screensaver: u32,
+    pub theme: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

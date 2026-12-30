@@ -7,6 +7,7 @@ mod focus;
 mod library;
 mod menu;
 mod power;
+mod saver;
 mod search;
 mod switcher;
 mod wallpaper;
@@ -45,6 +46,8 @@ enum Tile {
     Animations,
     Port,
     Fullscreen,
+    Theme,
+    Screensaver,
     Apps,
     Autostart,
     SleepTimer,
@@ -62,6 +65,8 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::Animations, "Animations", Icon::Motion),
     (Tile::Port, "Port", Icon::Remote),
     (Tile::Fullscreen, "Full screen", Icon::Fullscreen),
+    (Tile::Theme, "Theme", Icon::Color),
+    (Tile::Screensaver, "Screensaver", Icon::Picture),
     (Tile::Apps, "Apps", Icon::Recent),
     (Tile::Autostart, "Start with computer", Icon::Start),
     (Tile::SleepTimer, "Sleep timer", Icon::Clock),
@@ -198,6 +203,8 @@ pub struct App {
     /// When the computer goes to sleep, in egui time.
     sleep_at: Option<f64>,
     sleep_minutes: u32,
+    saver: bool,
+    last_input: f64,
     scan: Option<Receiver<Vec<AppEntry>>>,
 
     focus: Focus,
@@ -298,6 +305,8 @@ impl App {
             menu: Menu::default(),
             sleep_at: None,
             sleep_minutes: 0,
+            saver: false,
+            last_input: 0.0,
             scan: Some(scan),
             focus: Focus::new([1, 0, 1, TILES.len()]),
             overlay,
@@ -536,6 +545,11 @@ impl App {
             }
             Tile::StartFullscreen => config.start_fullscreen = !config.start_fullscreen,
             Tile::Animations => config.no_animations = !config.no_animations,
+            Tile::Theme => config.theme = (config.theme + 1) % saver::THEMES.len(),
+            Tile::Screensaver => {
+                let next = saver::AFTER.iter().find(|&&m| m > config.screensaver);
+                config.screensaver = next.copied().unwrap_or(0);
+            }
         }
         self.save();
         self.follow = true;
@@ -633,6 +647,9 @@ impl App {
             Tile::Animations => on(!c.no_animations).to_string(),
             Tile::Port => self.info.port.to_string(),
             Tile::Autostart => on(c.autostart).to_string(),
+            Tile::Theme => saver::THEMES[c.theme % saver::THEMES.len()].0.to_string(),
+            Tile::Screensaver if c.screensaver == 0 => "Off".to_string(),
+            Tile::Screensaver => format!("{} min", c.screensaver),
             Tile::SleepTimer if self.sleep_minutes == 0 => "Off".to_string(),
             Tile::SleepTimer => format!("{} min", self.sleep_minutes),
             _ => return name.to_string(),
@@ -732,6 +749,11 @@ impl App {
 
     fn drain_remote(&mut self, ctx: &Context) {
         while let Ok(event) = self.remote.try_recv() {
+            // The first press only wakes the screen.
+            let media = matches!(&event, Remote::Key(key) if key.is_media());
+            if !media && self.awake(ctx) {
+                continue;
+            }
             match event {
                 // Volume and playback work wherever you are.
                 Remote::Key(key) if key.is_media() => self.inject(ctx, &event),
@@ -840,6 +862,9 @@ impl App {
         });
         if !pressed.is_empty() {
             self.mouse_at = None;
+            if self.awake(ctx) {
+                return;
+            }
         }
         for (key, repeat) in pressed {
             // Letters and Space are text here, not shortcuts.
@@ -1111,6 +1136,7 @@ impl App {
             (i.time, used)
         });
         if used {
+            self.awake(ctx);
             self.mouse_at = Some(now);
         }
         match self.mouse_at.map(|at| CURSOR_AFTER - (now - at)) {
@@ -1203,7 +1229,10 @@ impl App {
 
     fn paint_background(&self, p: &egui::Painter, screen: Rect) {
         let Some(texture) = &self.wallpaper else {
-            draw::backdrop(p, screen, self.accent());
+            match saver::THEMES[self.config.theme % saver::THEMES.len()].1 {
+                Some(color) => draw::fill(p, screen, 0.0, color),
+                None => draw::backdrop(p, screen, self.accent()),
+            }
             return;
         };
         // Cover fit: crop the texture, never stretch it.
@@ -1691,6 +1720,7 @@ impl eframe::App for App {
         self.poll_workers(ctx);
         self.drain_remote(ctx);
         self.sleep_timer(ctx);
+        self.tick_saver(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1724,6 +1754,7 @@ impl App {
         self.paint_top_bar(&ctx, &painter, &layout);
         self.paint_popup(&painter, &layout);
         self.paint_toast(&ctx, &painter, &layout);
+        self.paint_saver(&ctx, &painter, &layout);
         self.take_screenshot(&ctx);
     }
 }
