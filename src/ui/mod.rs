@@ -129,6 +129,17 @@ impl Layout {
     }
 }
 
+/// Seconds without wheel movement before the view snaps.
+const SNAP_AFTER: f64 = 0.12;
+
+/// Vertical resting places: the top, each row with its title under the bar, the end.
+fn snaps_y(l: &Layout, rows: usize, max_y: f32) -> impl Iterator<Item = f32> {
+    let (lead, row) = (l.lead, l.row);
+    std::iter::once(0.0)
+        .chain((1..rows).map(move |slot| (lead + slot as f32 * row).min(max_y)))
+        .chain(std::iter::once(max_y))
+}
+
 pub struct App {
     config: Config,
     remote: Receiver<Remote>,
@@ -624,9 +635,22 @@ impl App {
             if row == TOP {
                 self.scroll_y.target = 0.0;
             } else if let Some(slot) = rows.iter().position(|&r| r == row) {
-                let top = slot as f32 * l.row;
-                let bottom = l.top + top + l.row + 16.0 * l.s - l.screen.height();
-                self.scroll_y.target = self.scroll_y.target.max(bottom).min(top);
+                // The first row keeps the free space above it.
+                let top = if slot == 0 {
+                    0.0
+                } else {
+                    l.lead + slot as f32 * l.row
+                };
+                let bottom =
+                    l.top + l.lead + (slot + 1) as f32 * l.row + 16.0 * l.s - l.screen.height();
+                let lowest = if bottom <= 0.0 {
+                    0.0
+                } else {
+                    snaps_y(l, rows.len(), max_y)
+                        .find(|&y| y >= bottom - 0.5)
+                        .unwrap_or(max_y)
+                };
+                self.scroll_y.target = self.scroll_y.target.max(lowest).min(top);
                 let left = col as f32 * l.pitch();
                 let first = ((left + l.tile.x - view) / l.pitch()).ceil().max(0.0) * l.pitch();
                 let x = &mut self.scroll_x[row].target;
@@ -646,10 +670,33 @@ impl App {
                 if let Some(&row) = hovered {
                     let x = (self.scroll_x[row].now - delta.x).clamp(0.0, max_x(row));
                     self.scroll_x[row].jump(x);
+                    self.wheel = Some((now, Some(row)));
                 }
             } else {
                 let y = (self.scroll_y.now - delta.y).clamp(0.0, max_y);
                 self.scroll_y.jump(y);
+                self.wheel = Some((now, None));
+            }
+            ctx.request_repaint_after(Duration::from_secs_f64(SNAP_AFTER));
+        } else if let Some((at, row)) = self.wheel {
+            // The wheel rests: glide to the nearest whole row or card.
+            if now - at >= SNAP_AFTER {
+                self.wheel = None;
+                match row {
+                    Some(row) => {
+                        let x = &mut self.scroll_x[row];
+                        let card = (x.now / l.pitch()).round() * l.pitch();
+                        x.target = card.min(max_x(row));
+                    }
+                    None => {
+                        let at = self.scroll_y.now;
+                        self.scroll_y.target = snaps_y(l, rows.len(), max_y)
+                            .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))
+                            .unwrap_or(0.0);
+                    }
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(SNAP_AFTER));
             }
         }
 
