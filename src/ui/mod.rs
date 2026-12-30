@@ -175,6 +175,8 @@ pub struct App {
     qr: Option<Qr>,
 
     clock: (i64, String, String),
+    /// Width of the address button, measured when it is painted.
+    address_width: f32,
     toast: Option<(String, f64)>,
     screenshot: Option<Screenshot>,
 }
@@ -251,6 +253,7 @@ impl App {
             qr: Qr::new(&info.pair_url),
             clock: (-1, String::new(), String::new()),
             toast: None,
+            address_width: 0.0,
             screenshot,
             config,
             info,
@@ -613,12 +616,10 @@ impl App {
     }
 
     fn address_rect(&self, l: &Layout) -> Rect {
+        let right = l.screen.right() - l.margin - 220.0 * l.s;
         Rect::from_min_size(
-            pos2(
-                l.screen.right() - l.margin - 610.0 * l.s,
-                l.screen.top() + 30.0 * l.s,
-            ),
-            vec2(390.0, 48.0) * l.s,
+            pos2(right - self.address_width, l.screen.top() + 30.0 * l.s),
+            vec2(self.address_width, 48.0 * l.s),
         )
     }
 
@@ -871,6 +872,12 @@ impl App {
             200.0 * s,
         );
 
+        // As wide as its text, with the same space on both sides.
+        let address = format!("{}:{} - {}", self.info.ip, self.info.port, self.info.pin);
+        let font = egui::FontId::proportional(19.0 * s);
+        let text = p.layout_no_wrap(address.clone(), font, TEXT).size().x;
+        self.address_width = text + (52.0 + 22.0) * s;
+
         let selected = self.focus.row == TOP && self.overlay.is_none();
         let mut pill = self.address_rect(l);
         if selected {
@@ -905,10 +912,10 @@ impl App {
             p,
             pill.left_center() + vec2(52.0 * s, 0.0),
             Align2::LEFT_CENTER,
-            &format!("{}:{} - {}", self.info.ip, self.info.port, self.info.pin),
+            &address,
             19.0 * s,
             front,
-            pill.width() - 64.0 * s,
+            text + 4.0 * s,
         );
     }
 
