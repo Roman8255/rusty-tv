@@ -303,3 +303,14 @@ fn no_text_is_cut_off() {
     check(&mut tv);
     assert!(cut.is_empty(), "{cut:?}");
 }
+
+#[test]
+fn a_note_wakes_the_screensaver_and_is_still_shown() {
+    let mut tv = Tv::new();
+    tv.app.saver = true;
+    tv.remote
+        .send(Remote::Message("Dinner is ready".into()))
+        .unwrap();
+    assert!(tv.sees("Dinner is ready"));
+    assert!(!tv.app.saver);
+}

@@ -816,9 +816,18 @@ impl App {
 
     fn drain_remote(&mut self, ctx: &Context) {
         while let Ok(event) = self.remote.try_recv() {
-            // The first press only wakes the screen.
+            // A first press or swipe only wakes the screen. Everything else the
+            // phone sends wakes it too and still happens.
+            let press = match &event {
+                Remote::Key(key) => !key.is_media(),
+                Remote::Text(_)
+                | Remote::Move { .. }
+                | Remote::Click(_)
+                | Remote::Scroll { .. } => true,
+                _ => false,
+            };
             let media = matches!(&event, Remote::Key(key) if key.is_media());
-            if !media && self.awake(ctx) {
+            if !media && self.awake(ctx) && press {
                 continue;
             }
             match event {
