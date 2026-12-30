@@ -59,6 +59,20 @@ CI draws these again, from made-up demo data, after every change on `main` that 
   Web apps open full screen, each in its own browser profile, so you sign in once inside Rusty TV.
 - **Light animations** for cards, lists and panels; switch them off in Settings for a slow computer.
 - **Full screen** with `F` / `F11`, a setting to start that way, or `--fullscreen`.
+- **Volume and playback** buttons on the phone.
+- **Your apps your way:** add web apps from the phone, favourite, move and hide apps (right-click, `M`, or Options on the phone).
+- **Send from the phone:** a link to open, a file (saved to `Downloads/Rusty TV`), text for the clipboard, a note on screen.
+- **Profiles and kids mode:** three profiles with their own app lists; kids mode shows only favourites until a parent PIN.
+- **Gamepad and TV remote (HDMI-CEC)**, off until you switch them on. CEC needs `cec-client` from libCEC.
+- **Power:** quit, sleep, restart or shut down, a sleep timer, and starting with the computer.
+- **Screensaver and themes.**
+- **System:** shortcuts to network and display settings, the Wake-on-LAN address, and casting receivers
+  (AirPlay through [UxPlay](https://github.com/FDH2/UxPlay), DLNA through `gmediarender`, if installed).
+- **Add-ons:** a `.json` file in the add-ons folder adds a tile: `{"name": "Jellyfin", "url": "http://..."}` or
+  `{"name": "Kodi", "command": ["kodi"]}`.
+
+Gamepads, CEC, casting and the power commands have not been tried on real hardware yet.
+Kids mode limits what Rusty TV offers; it does not lock the computer. If the parent PIN is forgotten, remove `parent_pin` from `config.json`.
 
 ## Run
 
@@ -92,6 +106,7 @@ Release archives are not code-signed or notarized, so macOS and Windows will war
 The remote is for your home network only. It uses **plain HTTP**, so others on the same network who can watch the traffic can read what
 you send, including what you type, and take over the pairing. Pairing uses a token (in the QR code) and a PIN (when you type the
 address by hand). Anyone who is paired can move the pointer and type on your computer.
+A paired phone can also open web pages and send files to the computer. Files are never opened without you choosing to.
 
 **Never expose the port to the internet** (no port forwarding), and do not use it on public or untrusted Wi-Fi. See [SECURITY.md](SECURITY.md).
 
