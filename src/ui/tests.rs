@@ -4,6 +4,8 @@ use super::*;
 use crate::model::Stop;
 use eframe::egui::{RawInput, Shape};
 
+const CUT: &str = " [cut off]";
+
 pub(super) struct Tv {
     pub ctx: Context,
     pub app: App,
@@ -45,7 +47,11 @@ impl Tv {
     pub fn draw(&mut self) -> Vec<String> {
         fn read(shape: &Shape, out: &mut Vec<String>) {
             match shape {
-                Shape::Text(text) => out.push(text.galley.text().to_string()),
+                Shape::Text(text) => {
+                    // Marked, so that tests can find text that did not fit.
+                    let cut = if text.galley.elided { CUT } else { "" };
+                    out.push(format!("{}{cut}", text.galley.text()));
+                }
                 Shape::Vec(shapes) => shapes.iter().for_each(|s| read(s, out)),
                 _ => {}
             }
@@ -265,4 +271,35 @@ fn the_system_card_offers_settings_casting_and_addons() {
     assert!(tv.sees("Hardware address"));
     tv.app.run_action(&ctx, menu::Action::Casting);
     assert!(!tv.app.casting.on());
+}
+
+#[test]
+fn no_text_is_cut_off() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    let mut cut = Vec::new();
+    let mut check = |tv: &mut Tv| {
+        tv.draw();
+        cut.extend(tv.draw().into_iter().filter(|t| t.ends_with(CUT)));
+    };
+    for col in 0..tv.app.tiles().len() {
+        tv.app.focus.set(SETTINGS, col);
+        tv.app.follow = true;
+        check(&mut tv);
+    }
+    for name in ["Apps", "Power", "Sleep timer", "System"] {
+        tv.press_setting(name);
+        check(&mut tv);
+    }
+    tv.app.show_mac();
+    check(&mut tv);
+    tv.app.ask_power(crate::system::Power::ShutDown);
+    check(&mut tv);
+    tv.app.open_app_menu(0);
+    check(&mut tv);
+    tv.app.overlay = Some(Overlay::Pin(Default::default()));
+    check(&mut tv);
+    tv.app.received(&ctx, "/tmp/film.mp4".into());
+    check(&mut tv);
+    assert!(cut.is_empty(), "{cut:?}");
 }

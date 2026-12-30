@@ -1835,8 +1835,9 @@ impl App {
         self.paint_rows(&painter, &layout, rows);
         self.paint_top_bar(&ctx, &painter, &layout);
         self.paint_popup(&painter, &layout);
-        self.paint_toast(&ctx, &painter, &layout);
         self.paint_saver(&ctx, &painter, &layout);
+        // Above the screensaver: the sleep timer's warning must be seen.
+        self.paint_toast(&ctx, &painter, &layout);
         self.take_screenshot(&ctx);
     }
 }
