@@ -34,6 +34,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The window of a link sent from the phone; it is no tile of its own.
+const LINK: &str = "web:link";
 const MAX_RECENT: usize = 10;
 const SCREENSHOT_AFTER: u32 = 60;
 
@@ -455,7 +457,7 @@ impl App {
             return;
         }
         let link = apps::AppEntry {
-            id: "web:link".into(),
+            id: LINK.into(),
             ..apps::web("Link", &url)
         };
         // Tests must never open anything.
@@ -466,8 +468,12 @@ impl App {
         };
         self.toast = Some(match opened {
             Ok(process) => {
-                self.running.retain(|(id, _)| *id != link.id);
-                if !matches!(process, Process::Unknown) {
+                // While a link window is open, the browser hands the next one
+                // to it and the new process ends: keep the one that can close it.
+                self.running.retain_mut(|(_, process)| process.is_running());
+                if self.running.iter().any(|(id, _)| id == LINK) {
+                    reap(process);
+                } else if !matches!(process, Process::Unknown) {
                     self.running.insert(0, (link.id, process));
                 }
                 ("Opening the link".to_string(), now + 3.0)
@@ -1861,6 +1867,13 @@ impl App {
         // Above the screensaver: the sleep timer's warning must be seen.
         self.paint_toast(&ctx, &painter, &layout);
         self.take_screenshot(&ctx);
+    }
+}
+
+/// Collects a child that nothing follows any more, so it leaves no zombie.
+fn reap(process: Process) {
+    if let Process::Child(mut child) = process {
+        std::thread::spawn(move || child.wait());
     }
 }
 

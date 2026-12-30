@@ -1,6 +1,6 @@
 //! The open apps, side by side, like Command-Tab.
-use super::draw::{self, white, TEXT};
-use super::{App, Layout, Overlay};
+use super::draw::{self, white, Icon, TEXT};
+use super::{App, Layout, Overlay, LINK};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect, ViewportCommand};
 
 /// Cards visible at once.
@@ -219,11 +219,11 @@ impl App {
             Mode::Confirm(choice) => Some(choice),
             _ => None,
         };
-        let name = |id: &str| {
-            self.apps
-                .iter()
-                .find(|a| a.id == id)
-                .map_or_else(String::new, |a| a.name.clone())
+        // A link, or an app removed while open, has no tile to take a name from.
+        let name = |id: &str| match self.apps.iter().find(|a| a.id == id) {
+            Some(app) => app.name.clone(),
+            None if id == LINK => "Link".to_string(),
+            None => "Removed app".to_string(),
         };
         let title = match asking {
             Some(_) => format!("Close {}?", name(&self.running[pick].0)),
@@ -237,6 +237,9 @@ impl App {
             draw::fill(p, rect, 16.0 * s, white(18));
             if let Some(index) = self.apps.iter().position(|a| &a.id == id) {
                 self.paint_mark(p, l, rect.center() - vec2(0.0, 18.0 * s), index);
+            } else {
+                let at = rect.center() - vec2(0.0, 18.0 * s);
+                draw::icon(p, at, 30.0 * s, Icon::Fullscreen);
             }
             label(
                 rect.center_bottom() - vec2(0.0, 28.0 * s),

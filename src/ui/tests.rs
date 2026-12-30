@@ -345,3 +345,23 @@ fn the_click_that_wakes_the_screen_opens_nothing() {
     tv.draw_with(vec![button(false)]);
     assert!(matches!(tv.app.overlay, Some(Overlay::Pair { .. })));
 }
+
+#[test]
+fn a_sent_link_is_listed_and_can_be_closed() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    for url in ["https://a.example", "https://b.example"] {
+        tv.remote.send(Remote::OpenLink(url.into())).unwrap();
+        tv.draw();
+    }
+    assert_eq!(tv.app.running.len(), 1);
+    tv.app.open_switcher();
+    tv.draw();
+    assert!(tv.sees("Link"));
+    tv.app.switcher_ask_close();
+    assert!(tv.sees("Close Link?"));
+    tv.app.switcher_step(false, false);
+    tv.app.switcher_step(false, false);
+    tv.app.activate(&ctx);
+    assert!(tv.app.running.is_empty());
+}
