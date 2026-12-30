@@ -2,7 +2,7 @@
 use super::menu::{Action, Menu};
 use super::App;
 use crate::apps::{self, AppEntry};
-use eframe::egui::Context;
+use eframe::egui::{Context, ViewportCommand};
 
 /// Positions in `apps` of what is shown: favourites first, in their own order.
 fn arrange(apps: &[AppEntry], favorites: &[String], hidden: &[String]) -> Vec<usize> {
@@ -79,6 +79,10 @@ impl App {
         let config = &mut self.config;
         match action {
             Action::Close => return,
+            Action::AskPower(what) => return self.ask_power(what),
+            Action::Power(what) => return self.do_power(ctx, what),
+            Action::SleepTimer(minutes) => return self.set_sleep_timer(ctx, minutes),
+            Action::Quit => return ctx.send_viewport_cmd(ViewportCommand::Close),
             Action::Open(id) => {
                 if let Some(index) = self.apps.iter().position(|a| a.id == id) {
                     self.launch(ctx, index);

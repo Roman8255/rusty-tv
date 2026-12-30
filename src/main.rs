@@ -6,6 +6,7 @@ mod input;
 mod model;
 mod running;
 mod server;
+mod system;
 mod ui;
 
 use eframe::egui;

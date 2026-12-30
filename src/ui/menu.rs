@@ -1,6 +1,7 @@
 //! A titled list of choices, used by everything that needs more than one button.
 use super::draw::{self, white, TEXT};
 use super::{App, Layout, Overlay};
+use crate::system::Power;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect};
 
 /// Choices visible at once.
@@ -17,6 +18,11 @@ pub enum Action {
     Hide(String),
     Remove(String),
     ShowHidden,
+    /// Asks before doing it.
+    AskPower(Power),
+    Power(Power),
+    SleepTimer(u32),
+    Quit,
 }
 
 #[derive(Default)]

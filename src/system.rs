@@ -1,0 +1,166 @@
+//! Things asked of the operating system. Each command is built by a function of
+//! its own, so that tests can read it without ever running it.
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub type Line = Vec<String>;
+
+fn line(parts: &[&str]) -> Line {
+    parts.iter().map(|p| p.to_string()).collect()
+}
+
+/// Starts a command and forgets it. Never does anything in tests.
+pub fn run(command: &[String]) -> io::Result<()> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| io::Error::other("nothing to run"))?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Power {
+    Sleep,
+    Restart,
+    ShutDown,
+}
+
+impl Power {
+    pub fn name(self) -> &'static str {
+        match self {
+            Power::Sleep => "Sleep",
+            Power::Restart => "Restart",
+            Power::ShutDown => "Shut down",
+        }
+    }
+}
+
+pub fn power(what: Power) -> Line {
+    if cfg!(target_os = "macos") {
+        let verb = match what {
+            Power::Sleep => "sleep",
+            Power::Restart => "restart",
+            Power::ShutDown => "shut down",
+        };
+        let script = format!("tell application \"System Events\" to {verb}");
+        line(&["osascript", "-e", &script])
+    } else if cfg!(windows) {
+        match what {
+            Power::Sleep => line(&["rundll32", "powrprof.dll,SetSuspendState", "0,1,0"]),
+            Power::Restart => line(&["shutdown", "/r", "/t", "0"]),
+            Power::ShutDown => line(&["shutdown", "/s", "/t", "0"]),
+        }
+    } else {
+        let verb = match what {
+            Power::Sleep => "suspend",
+            Power::Restart => "reboot",
+            Power::ShutDown => "poweroff",
+        };
+        line(&["systemctl", verb])
+    }
+}
+
+/// The file that makes the desktop start Rusty TV after logging in.
+/// Windows keeps this in the registry instead.
+pub fn autostart_file() -> Option<PathBuf> {
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(test) {
+        return Some(crate::model::data_dir().join("autostart-entry"));
+    }
+    if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/LaunchAgents/tv.rusty.plist"))
+    } else if cfg!(windows) {
+        None
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home().map(|h| h.join(".config")))
+            .map(|c| c.join("autostart/rusty-tv.desktop"))
+    }
+}
+
+fn autostart_text(exe: &Path, mac: bool) -> String {
+    let exe = exe.to_string_lossy();
+    if mac {
+        let exe = exe
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+             \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\"><dict>\n\
+             <key>Label</key><string>tv.rusty</string>\n\
+             <key>ProgramArguments</key><array><string>{exe}</string>\
+             <string>--fullscreen</string></array>\n\
+             <key>RunAtLoad</key><true/>\n\
+             </dict></plist>\n"
+        )
+    } else {
+        let exe = exe.replace('\\', "\\\\").replace('"', "\\\"");
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Rusty TV\n\
+             Exec=\"{exe}\" --fullscreen\nX-GNOME-Autostart-enabled=true\n"
+        )
+    }
+}
+
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+fn autostart_registry(exe: &Path, on: bool) -> Line {
+    if on {
+        let value = format!("\"{}\" --fullscreen", exe.display());
+        line(&["reg", "add", RUN_KEY, "/v", "RustyTV", "/d", &value, "/f"])
+    } else {
+        line(&["reg", "delete", RUN_KEY, "/v", "RustyTV", "/f"])
+    }
+}
+
+/// Turns starting with the computer on or off.
+pub fn set_autostart(on: bool) -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let Some(file) = autostart_file() else {
+        return run(&autostart_registry(&exe, on));
+    };
+    if !on {
+        return match std::fs::remove_file(file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(file, autostart_text(&exe, cfg!(target_os = "macos")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_commands_differ_and_name_a_program() {
+        let all = [Power::Sleep, Power::Restart, Power::ShutDown].map(power);
+        assert!(all.iter().all(|c| c.len() >= 2));
+        assert!(all[0] != all[1] && all[1] != all[2]);
+    }
+
+    #[test]
+    fn autostart_entries_quote_the_program() {
+        let exe = Path::new("/opt/My TV & co/rusty-tv");
+        assert!(autostart_text(exe, true).contains("My TV &amp; co/rusty-tv</string>"));
+        assert!(autostart_text(exe, false).contains("Exec=\"/opt/My TV & co/rusty-tv\""));
+        assert_eq!(autostart_registry(exe, false)[1], "delete");
+    }
+}

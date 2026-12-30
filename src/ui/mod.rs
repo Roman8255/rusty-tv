@@ -6,6 +6,7 @@ mod draw;
 mod focus;
 mod library;
 mod menu;
+mod power;
 mod search;
 mod switcher;
 mod wallpaper;
@@ -45,7 +46,9 @@ enum Tile {
     Port,
     Fullscreen,
     Apps,
-    Quit,
+    Autostart,
+    SleepTimer,
+    Power,
 }
 
 const TILES: &[(Tile, &str, Icon)] = &[
@@ -60,7 +63,9 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::Port, "Port", Icon::Remote),
     (Tile::Fullscreen, "Full screen", Icon::Fullscreen),
     (Tile::Apps, "Apps", Icon::Recent),
-    (Tile::Quit, "Quit", Icon::Power),
+    (Tile::Autostart, "Start with computer", Icon::Start),
+    (Tile::SleepTimer, "Sleep timer", Icon::Clock),
+    (Tile::Power, "Power", Icon::Power),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +195,9 @@ pub struct App {
     /// Positions in `apps` of the "All apps" row.
     listed: Vec<usize>,
     menu: Menu,
+    /// When the computer goes to sleep, in egui time.
+    sleep_at: Option<f64>,
+    sleep_minutes: u32,
     scan: Option<Receiver<Vec<AppEntry>>>,
 
     focus: Focus,
@@ -288,6 +296,8 @@ impl App {
             recent: Vec::new(),
             listed: Vec::new(),
             menu: Menu::default(),
+            sleep_at: None,
+            sleep_minutes: 0,
             scan: Some(scan),
             focus: Focus::new([1, 0, 1, TILES.len()]),
             overlay,
@@ -507,7 +517,9 @@ impl App {
             Tile::Port => return self.change_port(ctx),
             Tile::Fullscreen => return self.toggle_fullscreen(ctx),
             Tile::Apps => return self.open_library(),
-            Tile::Quit => return ctx.send_viewport_cmd(ViewportCommand::Close),
+            Tile::Autostart => return self.toggle_autostart(ctx),
+            Tile::SleepTimer => return self.open_sleep_timer(),
+            Tile::Power => return self.open_power(),
             Tile::Accent => config.accent = (config.accent + 1) % ACCENTS.len(),
             Tile::Size => {
                 let now = if config.scale == 0 { 100 } else { config.scale };
@@ -620,6 +632,9 @@ impl App {
             Tile::StartFullscreen => on(c.start_fullscreen).to_string(),
             Tile::Animations => on(!c.no_animations).to_string(),
             Tile::Port => self.info.port.to_string(),
+            Tile::Autostart => on(c.autostart).to_string(),
+            Tile::SleepTimer if self.sleep_minutes == 0 => "Off".to_string(),
+            Tile::SleepTimer => format!("{} min", self.sleep_minutes),
             _ => return name.to_string(),
         };
         format!("{name}: {value}")
@@ -1675,6 +1690,7 @@ impl eframe::App for App {
         self.hub_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         self.poll_workers(ctx);
         self.drain_remote(ctx);
+        self.sleep_timer(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

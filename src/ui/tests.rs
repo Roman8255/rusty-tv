@@ -130,3 +130,27 @@ fn web_apps_can_be_added_favourited_hidden_and_removed() {
     tv.app.run_action(&ctx, menu::Action::Remove(id.clone()));
     assert!(tv.app.apps.iter().all(|a| a.id != id));
 }
+
+#[test]
+fn power_asks_first_and_the_timer_and_autostart_toggle() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    tv.press_setting("Power");
+    assert!(tv.sees("Shut down the computer"));
+    tv.app.menu.pick = 3;
+    tv.app.activate(&ctx);
+    assert!(tv.sees("Shut down the computer?"));
+    assert_eq!(tv.app.menu.items[tv.app.menu.pick].1, menu::Action::Close);
+
+    tv.press_setting("Sleep timer");
+    tv.app.menu.pick = 1;
+    tv.app.activate(&ctx);
+    tv.draw();
+    assert!(tv.sees("Sleep timer: 15 min"));
+
+    tv.press_setting("Start with computer");
+    assert!(tv.app.config.autostart);
+    assert!(crate::system::autostart_file().unwrap().is_file() || cfg!(windows));
+    tv.press_setting("Start with computer");
+    assert!(!tv.app.config.autostart);
+}
