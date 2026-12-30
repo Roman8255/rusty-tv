@@ -457,3 +457,17 @@ fn the_audio_offset_is_tried_with_arrows_and_saved_with_ok() {
     press(&mut tv, Key::Back);
     assert_eq!(tv.app.config.audio_offset_ms, 19);
 }
+
+#[test]
+fn leaving_the_audio_calibration_cancels_it() {
+    let mut tv = Tv::new();
+    tv.press_setting("Audio offset");
+    tv.remote.send(Remote::Key(Key::Right)).unwrap();
+    tv.draw();
+    // What `logic` sets when another window is in front.
+    tv.app.hub_focused = false;
+    tv.draw();
+    assert_eq!(tv.app.overlay, None);
+    assert!(tv.app.sync.is_none());
+    assert_eq!(tv.app.config.audio_offset_ms, 0);
+}

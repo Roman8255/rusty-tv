@@ -146,7 +146,8 @@ pub fn apply(offset_ms: i32) -> Result<(), String> {
     let (card, port) = card_and_port(&pactl(&["list", "sinks"])?, sink.trim())
         .ok_or("the output has no adjustable port")?;
     let microseconds = (i64::from(offset_ms) * 1000).to_string();
-    pactl(&["set-port-latency-offset", &card, &port, &microseconds]).map(drop)
+    // `--`, or a negative number reads as an option.
+    pactl(&["--", "set-port-latency-offset", &card, &port, &microseconds]).map(drop)
 }
 
 #[cfg(test)]

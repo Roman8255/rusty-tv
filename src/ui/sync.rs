@@ -17,6 +17,11 @@ pub struct Calibration {
 impl App {
     pub(super) fn open_sync(&mut self, ctx: &Context) {
         let offset = self.config.audio_offset_ms;
+        // The system would report the saved delay back to the click track and
+        // it would be counted twice, so measure with it off.
+        if offset != 0 {
+            let _ = sync::apply(0);
+        }
         // Tests and pictures stay silent.
         let beat = (!cfg!(test) && self.screenshot.is_none()).then(|| Beat::start(offset));
         let beat = match beat {
@@ -59,7 +64,8 @@ impl App {
 
     fn save_sync(&mut self, ctx: &Context) {
         self.overlay = None;
-        let Some(c) = &self.sync else {
+        // Taken, so that `tick_sync` does not also restore the old value.
+        let Some(c) = self.sync.take() else {
             return;
         };
         self.config.audio_offset_ms = c.offset;
@@ -73,12 +79,17 @@ impl App {
         self.toast = Some((message, now + 6.0));
     }
 
-    /// Silences the beat as soon as the screen is gone or hidden.
+    /// Ends the calibration once its screen is closed or hidden: the beat stops
+    /// and the saved offset goes back on the output.
     pub(super) fn tick_sync(&mut self) {
-        if self.overlay != Some(Overlay::Sync) || !self.hub_focused {
-            if let Some(c) = &mut self.sync {
-                c.beat = None;
+        if self.overlay == Some(Overlay::Sync) {
+            if self.hub_focused {
+                return;
             }
+            self.overlay = None;
+        }
+        if self.sync.take().is_some() && self.config.audio_offset_ms != 0 {
+            let _ = sync::apply(self.config.audio_offset_ms);
         }
     }
 
