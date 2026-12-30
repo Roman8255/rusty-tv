@@ -1,0 +1,114 @@
+//! Types shared by the TV UI, the web remote server and system input.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// TCP port for the web remote. `RUSTY_TV_PORT` overrides it.
+pub const DEFAULT_PORT: u16 = 8787;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Ok,
+    Back,
+    Home,
+    Backspace,
+    Tab,
+    Space,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+}
+
+/// One thing a phone asked the TV to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Remote {
+    Key(Key),
+    Text(String),
+    /// Relative pointer movement in pixels.
+    Move {
+        dx: f32,
+        dy: f32,
+    },
+    Click(Button),
+    /// Scroll in pixels of finger travel; positive `dy` = finger moved down.
+    Scroll {
+        dx: f32,
+        dy: f32,
+    },
+    ToggleFullscreen,
+    /// A new wallpaper was uploaded and saved at this path.
+    Wallpaper(PathBuf),
+}
+
+/// How a phone reaches this TV.
+#[derive(Debug, Clone)]
+pub struct ServerInfo {
+    /// LAN IPv4 address, e.g. "192.168.0.10".
+    pub ip: String,
+    pub port: u16,
+    /// Full URL including the pairing token; this goes into the QR code.
+    pub pair_url: String,
+    /// Code to type when the address is entered by hand.
+    pub pin: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// App ids, most recent first.
+    pub recent: Vec<String>,
+    pub wallpaper: Option<PathBuf>,
+    /// Index into the accent colours; 0 is orange.
+    pub accent: usize,
+    /// Interface size in percent; 0 means 100.
+    pub scale: u32,
+    pub clock_12h: bool,
+    pub hide_recent: bool,
+    pub start_fullscreen: bool,
+}
+
+/// Interface sizes offered in Settings, in percent.
+pub const SCALES: [u32; 6] = [80, 90, 100, 110, 120, 130];
+
+impl Config {
+    pub fn load() -> Self {
+        std::fs::read(data_dir().join("config.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let dir = data_dir();
+        if std::fs::create_dir_all(&dir).is_ok() {
+            if let Ok(json) = serde_json::to_vec_pretty(self) {
+                let _ = std::fs::write(dir.join("config.json"), json);
+            }
+        }
+    }
+}
+
+/// Set `RUSTY_TV_DEMO=1` to show made-up apps and a made-up address, so pictures of
+/// the app never contain anything about the computer they were drawn on.
+pub fn demo() -> bool {
+    std::env::var_os("RUSTY_TV_DEMO").is_some()
+}
+
+/// Where config and the uploaded wallpaper live.
+pub fn data_dir() -> PathBuf {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let base = if cfg!(windows) {
+        env("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|h| h.join(".config")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("rusty-tv")
+}
