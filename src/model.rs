@@ -133,6 +133,9 @@ pub struct Config {
     pub autostart: bool,
     /// Minutes until the screensaver; 0 is off.
     pub screensaver: u32,
+    pub gamepad: bool,
+    /// The TV's own remote, over HDMI.
+    pub cec: bool,
     pub theme: usize,
 }
 

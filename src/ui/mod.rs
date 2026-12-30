@@ -7,6 +7,7 @@ mod focus;
 mod library;
 mod menu;
 mod power;
+mod remotes;
 mod saver;
 mod search;
 mod switcher;
@@ -49,6 +50,8 @@ enum Tile {
     Theme,
     Screensaver,
     Apps,
+    Gamepad,
+    TvRemote,
     Autostart,
     SleepTimer,
     Power,
@@ -68,6 +71,8 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::Theme, "Theme", Icon::Color),
     (Tile::Screensaver, "Screensaver", Icon::Picture),
     (Tile::Apps, "Apps", Icon::Recent),
+    (Tile::Gamepad, "Gamepad", Icon::Remote),
+    (Tile::TvRemote, "TV remote (CEC)", Icon::Remote),
     (Tile::Autostart, "Start with computer", Icon::Start),
     (Tile::SleepTimer, "Sleep timer", Icon::Clock),
     (Tile::Power, "Power", Icon::Power),
@@ -200,6 +205,7 @@ pub struct App {
     /// Positions in `apps` of the "All apps" row.
     listed: Vec<usize>,
     menu: Menu,
+    controllers: remotes::Controllers,
     /// When the computer goes to sleep, in egui time.
     sleep_at: Option<f64>,
     sleep_minutes: u32,
@@ -303,6 +309,7 @@ impl App {
             recent: Vec::new(),
             listed: Vec::new(),
             menu: Menu::default(),
+            controllers: Default::default(),
             sleep_at: None,
             sleep_minutes: 0,
             saver: false,
@@ -340,6 +347,7 @@ impl App {
             icon_rx: Some(icon_rx),
             wheel: None,
         };
+        app.apply_controllers(&ctx);
         app.refresh_apps();
         app.focus = app.home_focus();
         if app.screenshot.is_some() && view == "search" {
@@ -545,6 +553,14 @@ impl App {
             }
             Tile::StartFullscreen => config.start_fullscreen = !config.start_fullscreen,
             Tile::Animations => config.no_animations = !config.no_animations,
+            Tile::Gamepad => {
+                config.gamepad = !config.gamepad;
+                self.apply_controllers(ctx);
+            }
+            Tile::TvRemote => {
+                config.cec = !config.cec;
+                self.apply_controllers(ctx);
+            }
             Tile::Theme => config.theme = (config.theme + 1) % saver::THEMES.len(),
             Tile::Screensaver => {
                 let next = saver::AFTER.iter().find(|&&m| m > config.screensaver);
@@ -647,6 +663,8 @@ impl App {
             Tile::Animations => on(!c.no_animations).to_string(),
             Tile::Port => self.info.port.to_string(),
             Tile::Autostart => on(c.autostart).to_string(),
+            Tile::Gamepad => on(c.gamepad).to_string(),
+            Tile::TvRemote => on(c.cec).to_string(),
             Tile::Theme => saver::THEMES[c.theme % saver::THEMES.len()].0.to_string(),
             Tile::Screensaver if c.screensaver == 0 => "Off".to_string(),
             Tile::Screensaver => format!("{} min", c.screensaver),
@@ -747,6 +765,13 @@ impl App {
         }
     }
 
+    /// Puts the home screen in front of whatever is running.
+    fn bring_home(&mut self, ctx: &Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        self.go_home();
+    }
+
     fn drain_remote(&mut self, ctx: &Context) {
         while let Ok(event) = self.remote.try_recv() {
             // The first press only wakes the screen.
@@ -762,9 +787,7 @@ impl App {
                 }
                 // Home always brings the hub back, or there would be no way out of an app.
                 Remote::Key(key @ (Key::Home | Key::Search | Key::Apps)) if !self.hub_focused => {
-                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(ViewportCommand::Focus);
-                    self.go_home();
+                    self.bring_home(ctx);
                     if key != Key::Home {
                         self.handle_key(ctx, key);
                     }
@@ -1719,6 +1742,7 @@ impl eframe::App for App {
         self.hub_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         self.poll_workers(ctx);
         self.drain_remote(ctx);
+        self.drain_controllers(ctx);
         self.sleep_timer(ctx);
         self.tick_saver(ctx);
     }

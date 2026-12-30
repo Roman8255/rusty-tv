@@ -172,3 +172,22 @@ fn the_screensaver_starts_when_idle_and_the_first_press_only_wakes() {
     assert!(!tv.app.saver);
     assert_eq!(tv.app.focus, focus);
 }
+
+#[test]
+fn a_pad_moves_the_hub_but_never_types_into_another_app() {
+    let mut tv = Tv::new();
+    tv.press_setting("Gamepad");
+    tv.press_setting("TV remote");
+    assert!(tv.app.config.gamepad && tv.app.config.cec);
+    tv.app.overlay = None;
+    tv.draw();
+    let ctx = tv.ctx.clone();
+    tv.app.go_home();
+    let start = tv.app.focus;
+    tv.app.controller_key(&ctx, Key::Down);
+    assert_ne!(tv.app.focus, start);
+    tv.app.hub_focused = false;
+    let held = tv.app.focus;
+    tv.app.controller_key(&ctx, Key::Down);
+    assert_eq!(tv.app.focus, held);
+}
