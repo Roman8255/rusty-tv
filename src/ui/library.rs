@@ -22,6 +22,13 @@ impl App {
     /// scan may still be running.
     pub(super) fn refresh_apps(&mut self) {
         self.listed = arrange(&self.apps, &self.config.favorites, &self.config.hidden);
+        if self.config.kids {
+            let listed = std::mem::take(&mut self.listed);
+            self.listed = listed
+                .into_iter()
+                .filter(|&i| self.allowed(&self.apps[i].id))
+                .collect();
+        }
         self.recent.clear();
         if !self.config.hide_recent {
             let listed = &self.listed;
@@ -127,6 +134,10 @@ impl App {
     pub(super) fn add_web_app(&mut self, ctx: &Context, name: String, url: String) {
         let id = apps::custom_id(&url);
         let now = ctx.input(|i| i.time);
+        if self.config.kids {
+            self.toast = Some(("Not in kids mode".to_string(), now + 3.0));
+            return;
+        }
         if self.apps.iter().any(|a| a.id == id) {
             self.toast = Some(("That app is already there".to_string(), now + 3.0));
             return;

@@ -68,7 +68,9 @@ impl App {
         let apps = apps
             .filter(|(_, app)| matches(&app.name, query))
             .map(|(i, _)| Hit::App(i));
-        let settings = (0..TILES.len())
+        let settings = self
+            .tiles()
+            .into_iter()
             .filter(|&i| matches(&format!("{} settings", self.setting_label(i)), query))
             .map(Hit::Setting);
         apps.chain(settings).collect()
@@ -109,7 +111,8 @@ impl App {
         match hit {
             Hit::App(index) => self.launch(ctx, index),
             Hit::Setting(tile) => {
-                self.focus.set(SETTINGS, tile);
+                let col = self.tiles().iter().position(|&t| t == tile);
+                self.focus.set(SETTINGS, col.unwrap_or(0));
                 self.follow = true;
                 self.activate(ctx);
             }

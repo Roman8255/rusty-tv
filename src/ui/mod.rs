@@ -4,6 +4,7 @@
 //! focus never competes with the TV-style selection.
 mod draw;
 mod focus;
+mod kids;
 mod library;
 mod menu;
 mod power;
@@ -50,6 +51,8 @@ enum Tile {
     Theme,
     Screensaver,
     Apps,
+    Profile,
+    Kids,
     Gamepad,
     TvRemote,
     Autostart,
@@ -71,6 +74,8 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::Theme, "Theme", Icon::Color),
     (Tile::Screensaver, "Screensaver", Icon::Picture),
     (Tile::Apps, "Apps", Icon::Recent),
+    (Tile::Profile, "Profile", Icon::Recent),
+    (Tile::Kids, "Kids mode", Icon::Start),
     (Tile::Gamepad, "Gamepad", Icon::Remote),
     (Tile::TvRemote, "TV remote (CEC)", Icon::Remote),
     (Tile::Autostart, "Start with computer", Icon::Start),
@@ -87,6 +92,7 @@ enum Overlay {
     Search,
     Switcher,
     Menu,
+    Pin(kids::Entry),
     /// `reset` tells which of the two buttons is selected.
     Wallpaper {
         reset: bool,
@@ -206,6 +212,7 @@ pub struct App {
     listed: Vec<usize>,
     menu: Menu,
     controllers: remotes::Controllers,
+    guard: kids::Guard,
     /// When the computer goes to sleep, in egui time.
     sleep_at: Option<f64>,
     sleep_minutes: u32,
@@ -310,6 +317,7 @@ impl App {
             listed: Vec::new(),
             menu: Menu::default(),
             controllers: Default::default(),
+            guard: Default::default(),
             sleep_at: None,
             sleep_minutes: 0,
             saver: false,
@@ -372,7 +380,7 @@ impl App {
             self.recent.len().max(1)
         };
         // The top bar holds the search and the address buttons.
-        [2, recent, self.listed.len(), TILES.len()]
+        [2, recent, self.listed.len(), self.tiles().len()]
     }
 
     /// The first real app: the placeholder is not where anyone wants to start.
@@ -390,6 +398,9 @@ impl App {
         };
         let now = ctx.input(|i| i.time);
         let id = app.id.clone();
+        if !self.allowed(&id) {
+            return;
+        }
         // An app that is already open comes forward instead of opening twice.
         self.running.retain_mut(|(_, process)| process.is_running());
         if self.running.iter().any(|(open, _)| *open == id) {
@@ -428,6 +439,10 @@ impl App {
     /// A page sent from the phone, in a window of its own.
     fn open_link(&mut self, ctx: &Context, url: String) {
         let now = ctx.input(|i| i.time);
+        if self.config.kids {
+            self.toast = Some(("Not in kids mode".to_string(), now + 3.0));
+            return;
+        }
         let link = apps::AppEntry {
             id: "web:link".into(),
             ..apps::web("Link", &url)
@@ -479,6 +494,10 @@ impl App {
                 self.menu_ok(ctx);
                 return;
             }
+            Some(Overlay::Pin(entry)) => {
+                self.pin_ok(ctx, entry);
+                return;
+            }
             Some(Overlay::Pair { change: true }) => {
                 self.change_pin(ctx);
                 return;
@@ -514,7 +533,11 @@ impl App {
                     self.launch(ctx, index);
                 }
             }
-            SETTINGS => self.open_tile(ctx, TILES[col].0),
+            SETTINGS => {
+                if let Some(&tile) = self.tiles().get(col) {
+                    self.open_tile(ctx, TILES[tile].0);
+                }
+            }
             _ => {}
         }
     }
@@ -553,6 +576,8 @@ impl App {
             }
             Tile::StartFullscreen => config.start_fullscreen = !config.start_fullscreen,
             Tile::Animations => config.no_animations = !config.no_animations,
+            Tile::Profile => self.next_profile(),
+            Tile::Kids => return self.kids_pressed(ctx),
             Tile::Gamepad => {
                 config.gamepad = !config.gamepad;
                 self.apply_controllers(ctx);
@@ -589,7 +614,7 @@ impl App {
     }
 
     fn options(&mut self) {
-        if self.overlay.is_none() {
+        if self.overlay.is_none() && !self.config.kids {
             if let Some(index) = self.selected_app() {
                 self.open_app_menu(index);
             }
@@ -664,6 +689,8 @@ impl App {
             Tile::Port => self.info.port.to_string(),
             Tile::Autostart => on(c.autostart).to_string(),
             Tile::Gamepad => on(c.gamepad).to_string(),
+            Tile::Profile => (c.profile + 1).to_string(),
+            Tile::Kids => on(c.kids).to_string(),
             Tile::TvRemote => on(c.cec).to_string(),
             Tile::Theme => saver::THEMES[c.theme % saver::THEMES.len()].0.to_string(),
             Tile::Screensaver if c.screensaver == 0 => "Off".to_string(),
@@ -689,6 +716,12 @@ impl App {
             },
             Some(Overlay::Search) => self.search_move(matches!(dir, Dir::Down | Dir::Right)),
             Some(Overlay::Menu) => self.menu_move(matches!(dir, Dir::Down | Dir::Right)),
+            Some(Overlay::Pin(entry)) => match dir {
+                Dir::Up => entry.change(true),
+                Dir::Down => entry.change(false),
+                Dir::Left => entry.move_to(false),
+                Dir::Right => entry.move_to(true),
+            },
             Some(Overlay::Switcher) => self.switcher_step(
                 matches!(dir, Dir::Down | Dir::Right),
                 matches!(dir, Dir::Up | Dir::Down),
@@ -800,6 +833,10 @@ impl App {
                 // Typing on the phone searches right away.
                 Remote::Text(text) => match self.overlay {
                     Some(Overlay::Search) => self.search_type(&text),
+                    Some(Overlay::Pin(mut entry)) => {
+                        entry.type_text(&text);
+                        self.overlay = Some(Overlay::Pin(entry));
+                    }
                     None => self.open_search(&text),
                     Some(_) => {}
                 },
@@ -854,7 +891,7 @@ impl App {
     fn keyboard(&mut self, ctx: &Context) {
         use egui::Key as K;
         let searching = self.overlay == Some(Overlay::Search);
-        if searching {
+        if searching || matches!(self.overlay, Some(Overlay::Pin(_))) {
             let typed: String = ctx.input(|i| {
                 i.events
                     .iter()
@@ -864,7 +901,10 @@ impl App {
                     })
                     .collect()
             });
-            if !typed.is_empty() {
+            if let Some(Overlay::Pin(mut entry)) = self.overlay {
+                entry.type_text(&typed);
+                self.overlay = Some(Overlay::Pin(entry));
+            } else if !typed.is_empty() {
                 self.search_type(&typed);
             }
         }
@@ -1146,6 +1186,7 @@ impl App {
             Overlay::Search => self.paint_search(&p, &l),
             Overlay::Switcher => self.paint_switcher(&p, &l),
             Overlay::Menu => self.paint_menu(&p, &l),
+            Overlay::Pin(entry) => self.paint_pin(&p, &l, entry),
             other => self.paint_overlay(&p, &l, other),
         }
     }
@@ -1201,6 +1242,10 @@ impl App {
         }
         if self.overlay == Some(Overlay::Menu) {
             return self.menu_pointer(ctx, l, pos, clicked);
+        }
+        // Entered with keys or the phone only.
+        if let Some(Overlay::Pin(_)) = self.overlay {
+            return;
         }
         if let Some(overlay) = self.overlay {
             let [close, other] = overlay_buttons(l);
@@ -1418,7 +1463,8 @@ impl App {
             draw::shadow(p, rect, corner, 28.0 * s, (105.0 * grow) as u8);
         }
         let label = if row == SETTINGS {
-            let icon = TILES[col].2;
+            let tile = self.tiles()[col];
+            let icon = TILES[tile].2;
             let lift = (36.0 * grow) as u8;
             let back = Color32::from_rgb(52 + lift, 53 + lift, 70 + lift);
             draw::fill(p, rect, corner, back);
@@ -1426,7 +1472,7 @@ impl App {
             if icon == Icon::Color {
                 p.circle_filled(rect.center(), 15.0 * s, self.accent());
             }
-            self.setting_label(col)
+            self.setting_label(tile)
         } else {
             let index = if row == RECENT {
                 self.recent[col]
@@ -1636,7 +1682,7 @@ impl App {
         };
         let address = format!("http://{}:{}", self.info.ip, self.info.port);
         match overlay {
-            Overlay::Search | Overlay::Switcher | Overlay::Menu => {}
+            Overlay::Search | Overlay::Switcher | Overlay::Menu | Overlay::Pin(_) => {}
             Overlay::Pair { change } => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(

@@ -78,8 +78,9 @@ impl Tv {
 
     /// Presses a settings card by the start of its label.
     pub fn press_setting(&mut self, name: &str) {
-        let col = (0..TILES.len())
-            .find(|&i| self.app.setting_label(i).starts_with(name))
+        let tiles = self.app.tiles();
+        let col = (0..tiles.len())
+            .find(|&i| self.app.setting_label(tiles[i]).starts_with(name))
             .unwrap_or_else(|| panic!("no setting called {name}"));
         self.app.overlay = None;
         self.app.focus.set(SETTINGS, col);
@@ -190,4 +191,50 @@ fn a_pad_moves_the_hub_but_never_types_into_another_app() {
     let held = tv.app.focus;
     tv.app.controller_key(&ctx, Key::Down);
     assert_eq!(tv.app.focus, held);
+}
+
+#[test]
+fn kids_mode_shows_only_favourites_until_the_parent_pin() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    tv.press_setting("Kids mode");
+    assert!(!tv.app.config.kids, "needs a favourite first");
+    tv.app
+        .run_action(&ctx, menu::Action::Favorite("web:youtube".into()));
+
+    tv.press_setting("Kids mode");
+    assert!(tv.sees("Choose a parent PIN"));
+    tv.remote.send(Remote::Text("2580".into())).unwrap();
+    tv.draw();
+    tv.app.activate(&ctx);
+    assert!(tv.app.config.kids);
+    assert_eq!(tv.app.listed.len(), 1);
+    assert_eq!(tv.app.tiles().len(), 1);
+    assert!(!tv.sees("Spotify") && !tv.sees("Port"));
+
+    let spotify = tv.app.apps.iter().position(|a| a.id == "web:spotify");
+    tv.app.launch(&ctx, spotify.unwrap());
+    assert!(tv.app.running.is_empty());
+
+    tv.press_setting("Kids mode");
+    tv.app.activate(&ctx);
+    assert!(tv.app.config.kids, "0000 is the wrong PIN");
+    tv.press_setting("Kids mode");
+    tv.remote.send(Remote::Text("2580".into())).unwrap();
+    tv.draw();
+    tv.app.activate(&ctx);
+    assert!(!tv.app.config.kids);
+}
+
+#[test]
+fn every_profile_has_its_own_favourites() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    tv.app
+        .run_action(&ctx, menu::Action::Favorite("web:voyo".into()));
+    tv.press_setting("Profile");
+    assert!(tv.app.config.favorites.is_empty());
+    tv.press_setting("Profile");
+    tv.press_setting("Profile");
+    assert_eq!(tv.app.config.favorites, ["web:voyo"]);
 }

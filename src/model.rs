@@ -136,7 +136,23 @@ pub struct Config {
     pub gamepad: bool,
     /// The TV's own remote, over HDMI.
     pub cec: bool,
+    /// Which profile is in use; its lists are the ones above.
+    pub profile: usize,
+    /// The lists of the other profiles.
+    pub others: Vec<Profile>,
+    pub kids: bool,
+    pub parent_pin: Option<String>,
     pub theme: usize,
+}
+
+pub const PROFILES: usize = 3;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub favorites: Vec<String>,
+    pub hidden: Vec<String>,
+    pub recent: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
