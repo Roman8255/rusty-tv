@@ -1,0 +1,89 @@
+<div align="center">
+
+<img src="assets/icon.png" width="112" alt="Rusty TV icon">
+
+# Rusty TV
+
+**Turn any screen into a smart TV, and any phone into its remote.**
+
+One small native Rust app for the computer behind your television.
+
+[![CI](https://github.com/Roman8255/rusty-tv/actions/workflows/ci.yml/badge.svg)](https://github.com/Roman8255/rusty-tv/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-ff9500.svg)](LICENSE)
+![Linux | macOS | Windows](https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS%20%7C%20Windows-ff9500)
+
+<img src="https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/home.png" alt="Home screen with clock, remote address, recent apps and all apps">
+
+</div>
+
+> **Early demo.** It works, but expect rough edges and changes.
+
+## Any device
+
+Built for whatever you already have: an old laptop, a mini PC, a Mac, a Raspberry Pi or an ARM board behind the TV.
+The remote needs nothing installed: **any phone, tablet or laptop with a browser** on the same network will do.
+
+| System  | Architectures          | Typical hardware                     |
+| ------- | ---------------------- | ------------------------------------ |
+| Linux   | x86_64, aarch64, armv7 | PCs, mini PCs, Raspberry Pi, TV boxes |
+| macOS   | Apple silicon, Intel   | Mac mini, MacBook                    |
+| Windows | x86_64, ARM64          | PCs, laptops, mini PCs               |
+
+CI **builds** every one of these; most have not yet been tried on real hardware.
+
+## Screenshots
+
+CI draws these again, from made-up demo data, after every change on `main` that can alter them.
+
+| Settings | Pair a phone |
+| --- | --- |
+| ![Settings row](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/settings.png) | ![QR code pairing](https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/qr.png) |
+
+| Remote | Trackpad | Keyboard |
+| :---: | :---: | :---: |
+| <img src="https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/phone-remote.png" width="240" alt="D-pad on the phone"> | <img src="https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/phone-trackpad.png" width="240" alt="Trackpad on the phone"> | <img src="https://raw.githubusercontent.com/Roman8255/rusty-tv/screenshots/phone-keyboard.png" width="240" alt="Keyboard on the phone"> |
+
+## What it does
+
+- **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.
+- **Phone remote in the browser.** Scan the QR code: arrows, trackpad with scrolling, live keyboard.
+- **Make it yours.** Accent color, interface size, 12/24 h clock, your own wallpaper sent from the phone.
+- **Fast and light.** Native Rust with [egui](https://github.com/emilk/egui); it redraws only when something changes.
+- **Full screen** with `F` / `F11`, a setting to start that way, or `--fullscreen`.
+
+## Run
+
+You need a stable [Rust toolchain](https://rustup.rs/). On Linux, first install `pkg-config` and the `libxkbcommon` development package
+(`libxkbcommon-dev` on Debian and Ubuntu).
+
+```sh
+cargo run --release
+cargo run --release -- --fullscreen
+```
+
+The top bar shows the address of the remote (port 8787, change it with `RUSTY_TV_PORT`). Click it to get the QR code.
+
+### macOS
+
+Rusty TV is currently a plain binary, not an app bundle. To control other apps when it is started from a terminal, allow your terminal
+app in System Settings > Privacy & Security > Accessibility.
+
+### Linux
+
+- At run time it needs `libxkbcommon` and the usual X11 or Wayland and OpenGL/EGL libraries of a desktop system.
+- Input to other apps goes through X11. In a Wayland session it reaches XWayland windows at most, not native Wayland ones.
+- To start it at login, see [packaging/rusty-tv.desktop](packaging/rusty-tv.desktop).
+
+Release archives are not code-signed or notarized, so macOS and Windows will warn before running them.
+
+## Security of the remote
+
+The remote is for your home network only. It uses **plain HTTP**, so others on the same network who can watch the traffic can read what
+you send, including what you type, and take over the pairing. Pairing uses a token (in the QR code) and a PIN (when you type the
+address by hand). Anyone who is paired can move the pointer and type on your computer.
+
+**Never expose the port to the internet** (no port forwarding), and do not use it on public or untrusted Wi-Fi. See [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)
