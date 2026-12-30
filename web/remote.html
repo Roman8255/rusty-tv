@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Rusty TV Remote</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff9500'/%3E%3Cpath d='M12 10l10 6-10 6z' fill='white'/%3E%3C/svg%3E">
+<style>
+  :root { --card:#1c1c1e; --card2:#2c2c2e; --text:#f5f5f7; --dim:#8e8e93; --accent:#ff9500; --ok:#30d158; --bad:#ff453a }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent }
+  html,body { height:100%; overflow:hidden; overscroll-behavior:none; background:#000; color:var(--text);
+    font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif }
+  body { position:fixed; inset:0; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none }
+  [hidden] { display:none !important }
+  button { font:inherit; color:inherit; border:0; background:var(--card2); border-radius:14px; min-height:52px; touch-action:none; cursor:pointer }
+  button.on, button:active { filter:brightness(1.5) }
+  #app { height:100%; display:flex; flex-direction:column;
+    padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(14px,env(safe-area-inset-left));
+    max-width:560px; margin:0 auto }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 2px }
+  h1 { font-size:20px; font-weight:600 }
+  #status { font-size:13px; color:var(--dim) }
+  #status::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--bad) }
+  #status.live::before { background:var(--ok) }
+  main { flex:1; min-height:0 }
+  section { height:100%; display:flex; flex-direction:column; gap:12px }
+  .row { display:flex; gap:12px }
+  .row > * { flex:1 }
+  nav { display:flex; gap:4px; background:var(--card); border-radius:16px; padding:4px; margin:10px 0 }
+  nav button { flex:1; background:none; font-size:13px; color:var(--dim); min-height:46px; border-radius:12px; touch-action:manipulation }
+  nav button.sel { background:var(--card2); color:var(--accent) }
+  .dpadwrap { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; container-type:size }
+  .dpad { width:min(100cqw,100cqh,340px); height:min(100cqw,100cqh,340px); border-radius:50%; background:var(--card);
+    display:grid; grid-template:repeat(3,1fr)/repeat(3,1fr); gap:4px; padding:10px }
+  .dpad button { background:none; font-size:26px; border-radius:50%; min-height:0 }
+  .dpad [data-key=up] { grid-area:1/2 } .dpad [data-key=left] { grid-area:2/1 }
+  .dpad [data-key=ok] { grid-area:2/2; background:var(--card2); font-size:20px; font-weight:600 }
+  .dpad [data-key=right] { grid-area:2/3 } .dpad [data-key=down] { grid-area:3/2 }
+  .pads { flex:1; min-height:0; display:grid; grid-template:1fr 56px / 1fr 56px; gap:10px }
+  .surface { background:var(--card); border-radius:18px; touch-action:none; display:flex; align-items:center; justify-content:center;
+    color:var(--dim); font-size:13px; text-align:center; overflow:hidden }
+  .surface.on { background:#242426 }
+  #pad { grid-area:1/1 } #vstrip { grid-area:1/2 } #hstrip { grid-area:2/1 }
+  input { font:inherit; font-size:17px; width:100%; color:var(--text); background:var(--card); border:1px solid #3a3a3c;
+    border-radius:14px; padding:15px; outline:none; -webkit-user-select:text; user-select:text }
+  input:focus { border-color:var(--accent) }
+  .primary { background:var(--accent); font-weight:600 }
+  .primary:disabled { opacity:.4 }
+  .filebtn { display:flex; align-items:center; justify-content:center; min-height:52px; border-radius:14px; background:var(--card2) }
+  #preview { width:100%; max-height:45%; object-fit:contain; border-radius:14px; background:var(--card) }
+  .msg { text-align:center; color:var(--dim); font-size:14px; min-height:20px }
+  .msg.good { color:var(--ok) } .msg.bad { color:var(--bad) }
+  #pinview { height:100%; max-width:360px; margin:0 auto; padding:24px; display:flex; flex-direction:column; justify-content:center; gap:16px; text-align:center }
+  #pin { text-align:center; font-size:32px; letter-spacing:8px }
+  p { color:var(--dim) }
+</style>
+</head>
+<body>
+
+<form id="pinview" hidden autocomplete="off">
+  <h1>Rusty TV Remote</h1>
+  <p>Enter the 6-digit PIN shown on your TV, or scan the QR code.</p>
+  <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="PIN">
+  <button class="primary" type="submit">Pair</button>
+  <div class="msg" id="pinmsg"></div>
+</form>
+
+<div id="app" hidden>
+  <header><h1>Rusty TV</h1><span id="status">Connecting</span></header>
+  <main>
+    <section id="remote">
+      <div class="dpadwrap"><div class="dpad">
+        <button data-key="up" data-repeat aria-label="Up">&#9650;</button>
+        <button data-key="left" data-repeat aria-label="Left">&#9664;</button>
+        <button data-key="ok">OK</button>
+        <button data-key="right" data-repeat aria-label="Right">&#9654;</button>
+        <button data-key="down" data-repeat aria-label="Down">&#9660;</button>
+      </div></div>
+      <div class="row"><button data-key="back">Back</button><button data-key="home">Home</button><button data-full>Fullscreen</button></div>
+    </section>
+
+    <section id="trackpad" hidden>
+      <div class="pads">
+        <div class="surface" id="pad">Tap: click<br>Two-finger tap: right click<br>Two fingers: scroll</div>
+        <div class="surface" id="vstrip" aria-label="Vertical scroll">&#8597;</div>
+        <div class="surface" id="hstrip" aria-label="Horizontal scroll">&#8596;</div>
+      </div>
+      <div class="row"><button data-click="left">Click</button><button data-click="right">Right click</button></div>
+    </section>
+
+    <section id="keyboard" hidden>
+      <input id="type" type="text" placeholder="Tap here to type" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="enter">
+      <div class="row"><button data-key="backspace" data-repeat>Backspace</button><button data-key="enter">Enter</button></div>
+      <div class="row"><button data-key="tab">Tab</button><button data-key="space" data-repeat>Space</button><button data-key="back">Esc</button></div>
+      <p class="msg">Text appears on the TV as you type.</p>
+    </section>
+
+    <section id="wallpaper" hidden>
+      <label class="filebtn">Choose a picture<input id="file" type="file" accept="image/*" hidden></label>
+      <img id="preview" alt="Selected wallpaper" hidden>
+      <button class="primary" id="upload" disabled>Set as wallpaper</button>
+      <div class="msg" id="upmsg"></div>
+    </section>
+  </main>
+  <nav>
+    <button data-tab="remote" class="sel">Remote</button>
+    <button data-tab="trackpad">Trackpad</button>
+    <button data-tab="keyboard">Keyboard</button>
+    <button data-tab="wallpaper">Wallpaper</button>
+  </nav>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const all = sel => document.querySelectorAll(sel);
+const store = {
+  get() { try { return localStorage.getItem("rusty-tv-token") || memToken; } catch { return memToken; } },
+  set(v) { memToken = v; try { v ? localStorage.setItem("rusty-tv-token", v) : localStorage.removeItem("rusty-tv-token"); } catch {} }
+};
+let memToken = "";
+
+// ---------- pairing and connection ----------
+function takeHashToken() {
+  const h = location.hash.slice(1);
+  if (/^[0-9a-f]{64}$/i.test(h)) {
+    store.set(h);
+    history.replaceState(null, "", location.pathname);
+    return true;
+  }
+  return false;
+}
+
+let ws = null, ready = false, retry = 500, timer = 0, lastPong = 0;
+
+function setStatus(live) {
+  $("status").textContent = live ? "Connected" : "Connecting";
+  $("status").classList.toggle("live", live);
+}
+
+function show(paired) {
+  $("app").hidden = !paired;
+  $("pinview").hidden = paired;
+}
+
+function disconnect() {
+  clearTimeout(timer);
+  if (ws) { ws.onopen = ws.onmessage = ws.onclose = null; ws.close(); }
+  ws = null; ready = false;
+  stopRepeat();
+  setStatus(false);
+}
+
+function connect() {
+  disconnect();
+  const token = store.get();
+  if (!token) return show(false);
+  show(true);
+  const sock = ws = new WebSocket("ws://" + location.host + "/ws");
+  lastPong = Date.now();
+  sock.onopen = () => sock.send(JSON.stringify({ t: "auth", token }));
+  sock.onmessage = e => {
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    lastPong = Date.now();
+    if (m.t === "ok") { ready = true; retry = 500; setStatus(true); }
+    if (m.t === "denied") unpair();
+  };
+  sock.onclose = () => {
+    disconnect();
+    timer = setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 5000);
+  };
+}
+
+function unpair() {
+  store.set("");
+  disconnect();
+  show(false);
+}
+
+function send(msg) {
+  if (ready && ws.readyState === 1) ws.send(JSON.stringify(msg));
+}
+
+setInterval(() => {
+  if (document.hidden || !ws) return;
+  // A phone that slept may hold a socket that looks open but is dead.
+  if (Date.now() - lastPong > 25000) connect(); else send({ t: "ping" });
+}, 8000);
+
+function wake() { if (!document.hidden && store.get()) { retry = 500; connect(); } }
+document.addEventListener("visibilitychange", () => { stopRepeat(); wake(); });
+addEventListener("pageshow", e => { if (e.persisted) wake(); });
+addEventListener("online", wake);
+addEventListener("hashchange", () => { if (takeHashToken()) connect(); });
+
+let pairing = false;
+$("pinview").addEventListener("submit", async e => {
+  e.preventDefault();
+  const pin = $("pin").value.trim();
+  const msg = $("pinmsg");
+  msg.className = "msg bad";
+  if (!/^\d{6}$/.test(pin)) { msg.textContent = "The PIN has 6 digits."; return; }
+  if (pairing) return;
+  pairing = true;
+  try {
+    const r = await fetch("/pair", { method: "POST", body: JSON.stringify({ pin }) });
+    const data = await r.json();
+    if (r.ok) { store.set(data.token); msg.textContent = ""; $("pin").value = ""; $("pin").blur(); connect(); }
+    else if (r.status === 429) msg.textContent = "Too many attempts. Try again in " + data.retry_after + " s.";
+    else msg.textContent = "Wrong PIN.";
+  } catch { msg.textContent = "Cannot reach the TV."; }
+  pairing = false;
+});
+$("pin").addEventListener("input", () => { if ($("pin").value.length === 6) $("pinview").requestSubmit(); });
+
+// ---------- buttons ----------
+const buzz = () => { if (navigator.vibrate) navigator.vibrate(8); };
+let repeatTimer = 0, held = null;
+
+function stopRepeat() {
+  clearTimeout(repeatTimer);
+  if (held) held.classList.remove("on");
+  held = null;
+}
+
+function press(button, action, repeat) {
+  button.addEventListener("pointerdown", e => {
+    e.preventDefault(); // keeps the phone keyboard open
+    stopRepeat();
+    held = button;
+    button.classList.add("on");
+    buzz();
+    action();
+    if (repeat) {
+      const again = () => { action(); repeatTimer = setTimeout(again, 110); };
+      repeatTimer = setTimeout(again, 400);
+    }
+  });
+  for (const type of ["pointerup", "pointercancel", "pointerleave"])
+    button.addEventListener(type, () => { if (held === button) stopRepeat(); });
+  // Keyboard and screen reader activation has no pointer events.
+  button.addEventListener("click", e => { if (e.detail === 0) action(); });
+}
+addEventListener("blur", stopRepeat);
+
+all("[data-key]").forEach(b => press(b, () => {
+  if (b.closest("#keyboard")) resetTyping();
+  send({ t: "key", k: b.dataset.key });
+}, "repeat" in b.dataset));
+all("[data-full]").forEach(b => press(b, () => send({ t: "full" })));
+all("[data-click]").forEach(b => press(b, () => { flush(); send({ t: "click", b: b.dataset.click }); }));
+
+all("[data-tab]").forEach(tab => tab.addEventListener("click", () => {
+  stopRepeat();
+  all("[data-tab]").forEach(t => t.classList.toggle("sel", t === tab));
+  all("main > section").forEach(s => s.hidden = s.id !== tab.dataset.tab);
+}));
+
+// ---------- trackpad ----------
+const pending = { mx: 0, my: 0, sx: 0, sy: 0 };
+let frame = 0;
+
+function queue(key, x, y) {
+  pending[key + "x"] += x;
+  pending[key + "y"] += y;
+  if (!frame) frame = requestAnimationFrame(flush);
+}
+
+function flush() {
+  cancelAnimationFrame(frame);
+  frame = 0;
+  const { mx, my, sx, sy } = pending;
+  pending.mx = pending.my = pending.sx = pending.sy = 0;
+  const r = v => Math.round(v * 10) / 10;
+  if (mx || my) send({ t: "move", dx: r(mx), dy: r(my) });
+  if (sx || sy) send({ t: "scroll", dx: r(sx), dy: r(sy) });
+}
+
+/** mode: "pad", "v" (vertical strip) or "h" (horizontal strip) */
+function surface(el, mode) {
+  const fingers = new Map();
+  let most = 0, travel = 0, began = 0;
+  el.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    if (!fingers.size) { most = 0; travel = 0; began = e.timeStamp; }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp });
+    most = Math.max(most, fingers.size);
+    el.classList.add("on");
+  });
+  el.addEventListener("pointermove", e => {
+    const f = fingers.get(e.pointerId);
+    if (!f) return;
+    const dx = e.clientX - f.x, dy = e.clientY - f.y;
+    const speed = Math.hypot(dx, dy) / Math.max(e.timeStamp - f.t, 8);
+    f.x = e.clientX; f.y = e.clientY; f.t = e.timeStamp;
+    travel += Math.abs(dx) + Math.abs(dy);
+    if (mode === "v") queue("s", 0, dy * 1.5);
+    else if (mode === "h") queue("s", dx * 1.5, 0);
+    else if (most === 1 && travel >= 6) {
+      // Slow strokes stay precise, fast flicks cross the screen.
+      const gain = 1.2 + Math.min(speed, 2) * 1.2;
+      queue("m", dx * gain, dy * gain);
+    } else if (fingers.size === 2) queue("s", dx / 2, dy / 2);
+  });
+  const lift = e => {
+    if (!fingers.delete(e.pointerId) || fingers.size) return;
+    el.classList.remove("on");
+    flush();
+    if (mode === "pad" && e.type === "pointerup" && e.timeStamp - began < 300 && travel < 10 * most && most <= 2) {
+      buzz();
+      send({ t: "click", b: most === 2 ? "right" : "left" });
+    }
+  };
+  el.addEventListener("pointerup", lift);
+  el.addEventListener("pointercancel", lift);
+  el.addEventListener("lostpointercapture", lift);
+}
+surface($("pad"), "pad");
+surface($("vstrip"), "v");
+surface($("hstrip"), "h");
+
+// No page zoom or rubber-banding.
+for (const type of ["gesturestart", "dblclick", "contextmenu"])
+  document.addEventListener(type, e => e.preventDefault());
+document.addEventListener("touchmove", e => e.preventDefault(), { passive: false });
+
+// ---------- keyboard ----------
+// An invisible character stays in the field so Backspace on "empty" is noticed.
+const MARK = "\u200B";
+const field = $("type");
+let typed = [], composing = false;
+
+function resetTyping() {
+  typed = [];
+  field.value = MARK;
+  field.setSelectionRange(1, 1);
+}
+
+// Send the difference to the last value: works with composition and autocorrect.
+field.addEventListener("input", () => {
+  const marked = field.value.includes(MARK);
+  const now = Array.from(field.value.replaceAll(MARK, ""));
+  let same = 0;
+  while (same < typed.length && same < now.length && typed[same] === now[same]) same++;
+  let back = typed.length - same;
+  if (!marked && !typed.length && !now.length) back = 1;
+  for (let i = 0; i < back; i++) send({ t: "key", k: "backspace" });
+  const added = now.slice(same);
+  for (let i = 0; i < added.length; i += 200) send({ t: "text", s: added.slice(i, i + 200).join("") });
+  typed = now;
+  if (!composing && (!field.value.includes(MARK) || now.length > 200)) resetTyping();
+});
+field.addEventListener("compositionstart", () => composing = true);
+field.addEventListener("compositionend", () => composing = false);
+field.addEventListener("focus", resetTyping);
+field.addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === "Tab") {
+    e.preventDefault();
+    send({ t: "key", k: e.key.toLowerCase() });
+    resetTyping();
+  }
+});
+
+// ---------- wallpaper ----------
+let picture = null;
+
+function upmsg(text, kind) {
+  $("upmsg").textContent = text;
+  $("upmsg").className = "msg " + (kind || "");
+}
+
+// Re-encoding turns HEIC into JPEG, applies rotation and keeps the size small.
+function shrink(img) {
+  const scale = Math.min(1, 3840 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  return new Promise(done => canvas.toBlob(done, "image/jpeg", 0.9));
+}
+
+let picked = 0;
+$("file").addEventListener("change", () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  const turn = ++picked;
+  picture = null;
+  $("upload").disabled = true;
+  upmsg("Preparing");
+  const img = $("preview");
+  if (img.src) URL.revokeObjectURL(img.src);
+  img.onload = async () => {
+    const blob = await shrink(img);
+    if (turn !== picked) return;
+    picture = blob;
+    $("upload").disabled = !blob;
+    upmsg(blob ? "" : "Cannot read this picture.", blob ? "" : "bad");
+  };
+  img.onerror = () => { img.hidden = true; upmsg("Cannot read this picture.", "bad"); };
+  img.hidden = false;
+  img.src = URL.createObjectURL(file);
+});
+
+$("upload").addEventListener("click", async () => {
+  if (!picture) return;
+  if (picture.size > 15 * 1024 * 1024) return upmsg("The picture is over 15 MB.", "bad");
+  $("upload").disabled = true;
+  upmsg("Uploading");
+  try {
+    const r = await fetch("/wallpaper", { method: "POST", headers: { "X-Rusty-Token": store.get() }, body: picture });
+    if (r.status === 401) unpair();
+    else if (r.ok) upmsg("Wallpaper set.", "good");
+    else upmsg((await r.json()).error || "Upload failed.", "bad");
+  } catch { upmsg("Upload failed.", "bad"); }
+  $("upload").disabled = false;
+});
+
+takeHashToken();
+connect();
+</script>
+</body>
+</html>
