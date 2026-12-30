@@ -59,6 +59,9 @@ impl App {
             match controllers::start_cec(c.tx.clone(), waker(ctx), stop.clone()) {
                 Ok(()) => c.cec = Some(stop),
                 Err(_) => {
+                    // The card must not say "On" for something that is not running.
+                    self.config.cec = false;
+                    self.save();
                     let now = ctx.input(|i| i.time);
                     let hint = "TV remote needs cec-client (libCEC) to be installed";
                     self.toast = Some((hint.to_string(), now + 5.0));
