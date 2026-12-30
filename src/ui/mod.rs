@@ -571,10 +571,10 @@ impl App {
     fn address_rect(&self, l: &Layout) -> Rect {
         Rect::from_min_size(
             pos2(
-                l.screen.right() - l.margin - 480.0 * l.s,
+                l.screen.right() - l.margin - 610.0 * l.s,
                 l.screen.top() + 30.0 * l.s,
             ),
-            vec2(268.0, 48.0) * l.s,
+            vec2(390.0, 48.0) * l.s,
         )
     }
 
