@@ -45,6 +45,10 @@ impl Tv {
 
     /// Draws a frame and returns every piece of text on it.
     pub fn draw(&mut self) -> Vec<String> {
+        self.draw_with(Vec::new())
+    }
+
+    pub fn draw_with(&mut self, events: Vec<eframe::egui::Event>) -> Vec<String> {
         fn read(shape: &Shape, out: &mut Vec<String>) {
             match shape {
                 Shape::Text(text) => {
@@ -56,10 +60,12 @@ impl Tv {
                 _ => {}
             }
         }
-        self.time += 1.0;
+        // Short enough that a press and a release make a click.
+        self.time += 0.1;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))),
             time: Some(self.time),
+            events,
             ..Default::default()
         };
         let app = &mut self.app;
@@ -313,4 +319,29 @@ fn a_note_wakes_the_screensaver_and_is_still_shown() {
         .unwrap();
     assert!(tv.sees("Dinner is ready"));
     assert!(!tv.app.saver);
+}
+
+#[test]
+fn the_click_that_wakes_the_screen_opens_nothing() {
+    use eframe::egui::{Event, PointerButton};
+    let mut tv = Tv::new();
+    tv.draw();
+    // The address button in the top bar, which opens the pairing window.
+    let l = Layout::new(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0)), 0);
+    let pos = tv.app.address_rect(&l).center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    tv.app.saver = true;
+    tv.draw_with(vec![Event::PointerMoved(pos), button(true)]);
+    tv.draw_with(vec![button(false)]);
+    assert!(!tv.app.saver);
+    assert_eq!(tv.app.overlay, None);
+    // The next click works as usual.
+    tv.draw_with(vec![button(true)]);
+    tv.draw_with(vec![button(false)]);
+    assert!(matches!(tv.app.overlay, Some(Overlay::Pair { .. })));
 }

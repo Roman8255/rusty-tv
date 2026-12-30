@@ -222,6 +222,8 @@ pub struct App {
     sleep_at: Option<f64>,
     sleep_minutes: u32,
     saver: bool,
+    /// The mouse button that woke the screen is still down.
+    waking: bool,
     last_input: f64,
     scan: Option<Receiver<Vec<AppEntry>>>,
 
@@ -329,6 +331,7 @@ impl App {
             sleep_at: None,
             sleep_minutes: 0,
             saver: false,
+            waking: false,
             last_input: 0.0,
             scan: Some(scan),
             focus: Focus::new([1, 0, 1, TILES.len()]),
@@ -1238,6 +1241,16 @@ impl App {
     /// Mouse hover selects, click activates.
     fn pointer(&mut self, ctx: &Context, l: &Layout, rows: &[usize]) {
         if self.screenshot.is_some() {
+            return;
+        }
+        // The click that wakes the screen must not open what is underneath. It
+        // counts only on release, which comes after the screen is awake.
+        if self.saver {
+            self.waking = true;
+            return;
+        }
+        if self.waking {
+            self.waking = ctx.input(|i| i.pointer.any_down());
             return;
         }
         let (pos, moved, clicked) = ctx.input(|i| {
