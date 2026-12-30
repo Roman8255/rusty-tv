@@ -626,6 +626,13 @@ impl App {
             Key::Back | Key::Backspace => self.overlay = None,
             Key::Home => self.go_home(),
             Key::Tab => self.open_switcher(),
+            // Sent straight to the system by `drain_remote`.
+            Key::VolumeUp
+            | Key::VolumeDown
+            | Key::Mute
+            | Key::PlayPause
+            | Key::NextTrack
+            | Key::PrevTrack => {}
         }
     }
 
@@ -652,6 +659,8 @@ impl App {
     fn drain_remote(&mut self, ctx: &Context) {
         while let Ok(event) = self.remote.try_recv() {
             match event {
+                // Volume and playback work wherever you are.
+                Remote::Key(key) if key.is_media() => self.inject(ctx, &event),
                 Remote::Move { .. } | Remote::Click(_) | Remote::Scroll { .. } => {
                     self.inject(ctx, &event);
                 }

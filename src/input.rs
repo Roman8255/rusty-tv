@@ -84,6 +84,12 @@ fn system_key(key: Key) -> Option<enigo::Key> {
         Key::Backspace => enigo::Key::Backspace,
         Key::Tab => enigo::Key::Tab,
         Key::Space => enigo::Key::Space,
+        Key::VolumeUp => enigo::Key::VolumeUp,
+        Key::VolumeDown => enigo::Key::VolumeDown,
+        Key::Mute => enigo::Key::VolumeMute,
+        Key::PlayPause => enigo::Key::MediaPlayPause,
+        Key::NextTrack => enigo::Key::MediaNextTrack,
+        Key::PrevTrack => enigo::Key::MediaPrevTrack,
         // "Home" means the TV home screen, not the text-cursor key.
         Key::Home | Key::Search | Key::Apps => return None,
     })
@@ -120,6 +126,20 @@ mod tests {
         );
         assert_eq!(r.take(-20.0, 8.0), -2);
         assert_eq!(r.take(f32::NAN, 8.0), 0);
+    }
+
+    #[test]
+    fn media_keys_reach_the_system() {
+        for key in [
+            Key::VolumeUp,
+            Key::VolumeDown,
+            Key::Mute,
+            Key::PlayPause,
+            Key::NextTrack,
+            Key::PrevTrack,
+        ] {
+            assert!(key.is_media() && system_key(key).is_some());
+        }
     }
 
     #[test]

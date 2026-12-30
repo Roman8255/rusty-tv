@@ -29,6 +29,7 @@
   section { height:100%; display:flex; flex-direction:column; gap:12px }
   .row { display:flex; gap:12px }
   .row > * { flex:1 }
+  .media button { min-height:46px }
   nav { display:flex; gap:4px; background:var(--card); border-radius:16px; padding:4px; margin:10px 0 }
   nav button { flex:1; background:none; font-size:13px; color:var(--dim); min-height:46px; border-radius:12px; touch-action:manipulation }
   nav button.sel { background:var(--card2); color:var(--accent) }
@@ -92,6 +93,16 @@
         <button class="corner bl" data-key="back" aria-label="Back"><svg viewBox="0 0 30 30"><path class="shape" d="M3 3H27V5.04A50.5 50.5 0 0 0 5.04 27H3Z" transform="matrix(1 0 0 -1 0 30)"/><svg class="icon" x="5.5" y="16.5" width="8" height="8" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></svg></button>
         <button class="corner br" data-key="home" aria-label="Home"><svg viewBox="0 0 30 30"><path class="shape" d="M3 3H27V5.04A50.5 50.5 0 0 0 5.04 27H3Z" transform="matrix(-1 0 0 -1 30 30)"/><svg class="icon" x="16.5" y="16.5" width="8" height="8" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg></svg></button>
       </div></div>
+      <div class="row media">
+        <button data-key="voldown" data-repeat aria-label="Volume down">Vol &minus;</button>
+        <button data-key="mute">Mute</button>
+        <button data-key="volup" data-repeat aria-label="Volume up">Vol +</button>
+      </div>
+      <div class="row media">
+        <button data-key="prev" aria-label="Previous">&#9198;&#xFE0E;</button>
+        <button data-key="playpause" aria-label="Play or pause">&#9199;&#xFE0E;</button>
+        <button data-key="next" aria-label="Next">&#9197;&#xFE0E;</button>
+      </div>
       <div class="row"><button data-full>Fullscreen</button></div>
     </section>
 

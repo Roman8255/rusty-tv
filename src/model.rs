@@ -26,6 +26,27 @@ pub enum Key {
     Search,
     /// Open the list of running apps.
     Apps,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+}
+
+impl Key {
+    /// Volume and playback keys belong to the whole computer, not to the hub.
+    pub fn is_media(self) -> bool {
+        matches!(
+            self,
+            Key::VolumeUp
+                | Key::VolumeDown
+                | Key::Mute
+                | Key::PlayPause
+                | Key::NextTrack
+                | Key::PrevTrack
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

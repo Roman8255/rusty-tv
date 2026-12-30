@@ -782,6 +782,12 @@ fn parse_command(text: &str) -> Option<Command> {
             "space" => Key::Space,
             "search" => Key::Search,
             "apps" => Key::Apps,
+            "volup" => Key::VolumeUp,
+            "voldown" => Key::VolumeDown,
+            "mute" => Key::Mute,
+            "playpause" => Key::PlayPause,
+            "next" => Key::NextTrack,
+            "prev" => Key::PrevTrack,
             _ => return None,
         }),
         "text" => {
