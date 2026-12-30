@@ -84,6 +84,8 @@ struct Layout {
     tile: egui::Vec2,
     gap: f32,
     row: f32,
+    /// Free space above the rows, set by `push_down`.
+    lead: f32,
 }
 
 impl Layout {
@@ -105,7 +107,15 @@ impl Layout {
             tile: vec2(228.0, 128.0) * s,
             gap: 24.0 * s,
             row: 204.0 * s,
+            lead: 0.0,
         }
+    }
+
+    /// Starts the rows lower, so that of the last one (Settings) only its title
+    /// shows until the user scrolls down to it.
+    fn push_down(&mut self, rows: usize) {
+        let title = self.top + rows.saturating_sub(1) as f32 * self.row + 16.0 * self.s;
+        self.lead = (self.screen.height() - 22.0 * self.s - title).max(0.0);
     }
 
     fn pitch(&self) -> f32 {
@@ -523,7 +533,7 @@ impl App {
 
     /// Screen rectangle of a tile before focus scaling.
     fn tile_rect(&self, l: &Layout, row: usize, slot: usize, col: usize) -> Rect {
-        let y = l.top + slot as f32 * l.row + 40.0 * l.s - self.scroll_y.now;
+        let y = l.top + l.lead + slot as f32 * l.row + 40.0 * l.s - self.scroll_y.now;
         let x = l.margin + col as f32 * l.pitch() - self.scroll_x[row].now;
         Rect::from_min_size(l.screen.min + vec2(x, y), l.tile)
     }
@@ -540,7 +550,8 @@ impl App {
 
     /// Moves the view to the selection and keeps scrolling within bounds.
     fn scroll(&mut self, ctx: &Context, l: &Layout, rows: &[usize]) {
-        let max_y = (l.top + rows.len() as f32 * l.row + 16.0 * l.s - l.screen.height()).max(0.0);
+        let height = l.top + l.lead + rows.len() as f32 * l.row + 16.0 * l.s;
+        let max_y = (height - l.screen.height()).max(0.0);
         let lens = self.lens();
         let view = l.screen.width() - 2.0 * l.margin;
         let max_x = |row: usize| (lens[row] as f32 * l.pitch() - l.gap - view).max(0.0);
@@ -564,7 +575,7 @@ impl App {
         if self.overlay.is_none() && delta != egui::Vec2::ZERO {
             if delta.x.abs() > delta.y.abs() {
                 let hovered = pointer.and_then(|p| {
-                    let y = p.y - l.screen.top() - l.top + self.scroll_y.now;
+                    let y = p.y - l.screen.top() - l.top - l.lead + self.scroll_y.now;
                     (y >= 0.0).then(|| rows.get((y / l.row) as usize)).flatten()
                 });
                 if let Some(&row) = hovered {
@@ -1106,6 +1117,7 @@ impl eframe::App for App {
         } else {
             &[RECENT, APPS, SETTINGS]
         };
+        layout.push_down(rows.len());
         self.focus.clamp(self.lens());
         self.scroll(&ctx, &layout, rows);
         self.pointer(&ctx, &layout, rows);
