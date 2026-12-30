@@ -88,3 +88,5 @@ address by hand). Anyone who is paired can move the pointer and type on your com
 ## License
 
 [MIT](LICENSE)
+
+YouTube, Spotify, Netflix and Voyo are trademarks of their owners; Rusty TV is not affiliated with them.

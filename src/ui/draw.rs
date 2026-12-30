@@ -1,5 +1,5 @@
 //! Painting helpers.
-use eframe::egui::epaint::{Mesh, RectShape, Shadow};
+use eframe::egui::epaint::{Mesh, QuadraticBezierShape, RectShape, Shadow};
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     pos2, vec2, Align2, Color32, ColorImage, Context, CornerRadius, FontId, Galley, Painter, Pos2,
@@ -140,6 +140,11 @@ pub enum Icon {
     Clock,
     Recent,
     Start,
+    // Brand marks for the built-in web apps.
+    YouTube,
+    Spotify,
+    Netflix,
+    Voyo,
 }
 
 /// Icons are drawn as shapes so they never depend on font glyphs.
@@ -151,6 +156,68 @@ pub fn icon(p: &Painter, c: Pos2, size: f32, kind: Icon) {
         p.line_segment([c + vec2(a.0, a.1) * h, c + vec2(b.0, b.1) * h], stroke);
     };
     match kind {
+        Icon::YouTube => {
+            let body = Rect::from_center_size(c, vec2(size * 1.14, size * 0.8));
+            fill(p, body, size * 0.22, Color32::from_rgb(255, 0, 0));
+            let at = |x: f32, y: f32| c + vec2(x, y) * size;
+            p.add(Shape::convex_polygon(
+                vec![at(-0.14, -0.2), at(0.23, 0.0), at(-0.14, 0.2)],
+                Color32::WHITE,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Spotify => {
+            p.circle_filled(c, h, Color32::from_rgb(30, 215, 96));
+            // Three arcs, each shorter and thinner than the one above.
+            for (y, half, rise, width) in [
+                (-0.15, 0.32, 0.13, 0.095),
+                (0.03, 0.27, 0.11, 0.078),
+                (0.2, 0.22, 0.09, 0.064),
+            ] {
+                let at = |x: f32, y: f32| c + vec2(x, y) * size;
+                let ends = [at(-half, y), at(half, y + 0.05)];
+                let stroke = Stroke::new(size * width, Color32::from_rgb(12, 12, 14));
+                p.add(QuadraticBezierShape::from_points_stroke(
+                    [ends[0], at(0.0, y - rise), ends[1]],
+                    false,
+                    Color32::TRANSPARENT,
+                    stroke,
+                ));
+                for end in ends {
+                    p.circle_filled(end, size * width * 0.5, stroke.color);
+                }
+            }
+        }
+        Icon::Netflix => {
+            let at = |x: f32, y: f32| c + vec2(x, y) * size;
+            let quad = |points: [(f32, f32); 4], color: Color32| {
+                p.add(Shape::convex_polygon(
+                    points.map(|(x, y)| at(x, y)).to_vec(),
+                    color,
+                    Stroke::NONE,
+                ));
+            };
+            let side = Color32::from_rgb(177, 6, 15);
+            for x in [-0.32, 0.12] {
+                quad([(x, -0.5), (x + 0.2, -0.5), (x + 0.2, 0.5), (x, 0.5)], side);
+            }
+            quad(
+                [(-0.32, -0.5), (-0.12, -0.5), (0.32, 0.5), (0.12, 0.5)],
+                Color32::from_rgb(229, 9, 20),
+            );
+        }
+        // A plain wordmark, not the official logo.
+        Icon::Voyo => {
+            text(
+                p,
+                c,
+                Align2::CENTER_CENTER,
+                "VOYO",
+                size * 0.62,
+                Color32::WHITE,
+                size * 2.4,
+            );
+        }
         Icon::Remote => {
             let body = Rect::from_center_size(c, vec2(size * 0.52, size));
             outline(p, body, size * 0.14, width, TEXT);

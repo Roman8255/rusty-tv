@@ -13,6 +13,8 @@ pub struct AppEntry {
     pub id: String,
     pub name: String,
     pub target: Target,
+    /// `Icon=` of a Linux `.desktop` file.
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +38,7 @@ pub fn builtin() -> Vec<AppEntry> {
         id: format!("web:{id}"),
         name: name.to_string(),
         target: Target::Web(url),
+        icon: None,
     })
     .collect()
 }
@@ -55,6 +58,7 @@ pub fn sample() -> Vec<AppEntry> {
         id: format!("demo:{name}"),
         name: name.to_string(),
         target: Target::Exec(Vec::new()),
+        icon: None,
     })
     .collect()
 }
@@ -104,6 +108,7 @@ fn path_app(prefix: &str, path: PathBuf) -> Option<AppEntry> {
         id: format!("{prefix}:{name}"),
         name,
         target: Target::Path(path),
+        icon: None,
     })
 }
 
@@ -175,11 +180,23 @@ fn scan_linux() -> Vec<AppEntry> {
                     id: format!("desktop:{id}"),
                     name,
                     target: Target::Exec(argv),
+                    icon: desktop_icon(&text),
                 });
             }
         }
     }
     apps
+}
+
+/// The `Icon=` value of the main section.
+fn desktop_icon(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "[Desktop Entry]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| line.strip_prefix("Icon="))
+        .map(|value| value.trim().to_string())
 }
 
 /// Returns name and command line of a launchable `.desktop` file.

@@ -7,6 +7,7 @@ mod focus;
 mod wallpaper;
 
 use crate::apps::{self, AppEntry};
+use crate::icons;
 use crate::input::Injector;
 use crate::model::{self, Config, Key, Remote, ServerInfo};
 use chrono::Timelike;
@@ -15,6 +16,7 @@ use eframe::egui::{
     self, pos2, vec2, Align2, Color32, ColorImage, Context, Rect, TextureHandle, ViewportCommand,
 };
 use focus::{Dir, Focus, APPS, RECENT, ROWS, SETTINGS, TOP};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -23,7 +25,7 @@ use std::time::Duration;
 const MAX_RECENT: usize = 10;
 const SCREENSHOT_AFTER: u32 = 60;
 
-const SETTING_TILES: [(&str, Icon); 9] = [
+const SETTING_TILES: [(&str, Icon); 10] = [
     ("Phone remote", Icon::Remote),
     ("Wallpaper", Icon::Picture),
     ("Accent color", Icon::Color),
@@ -131,6 +133,12 @@ pub struct App {
     config: Config,
     remote: Receiver<Remote>,
     info: ServerInfo,
+    serve: Serve,
+    /// Icons of installed apps by app id, filled in as they load.
+    icons: HashMap<String, TextureHandle>,
+    icon_rx: Option<Receiver<(String, ColorImage)>>,
+    /// When the wheel last moved, until the view has snapped into place.
+    wheel: Option<(f64, Option<usize>)>,
     apps: Vec<AppEntry>,
     /// Indices into `apps` of the recently launched ones.
     recent: Vec<usize>,
@@ -170,14 +178,25 @@ impl App {
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
         let (tx, scan) = mpsc::channel();
+        let (icon_tx, icon_rx) = mpsc::channel();
         {
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(if model::demo() {
+                let found = if model::demo() {
                     apps::sample()
                 } else {
                     apps::installed()
-                });
+                };
+                // The list first; icons follow one by one.
+                let _ = tx.send(found.clone());
+                ctx.request_repaint();
+                for app in &found {
+                    if let Some(image) = icons::load(app) {
+                        let _ = icon_tx.send((app.id.clone(), image));
+                        ctx.request_repaint();
+                    }
+                }
+                drop(icon_tx);
                 ctx.request_repaint();
             });
         }
@@ -224,6 +243,10 @@ impl App {
             screenshot,
             config,
             info,
+            serve,
+            icons: HashMap::new(),
+            icon_rx: Some(icon_rx),
+            wheel: None,
         };
         app.refresh_recent();
         app.focus = app.home_focus();
@@ -505,6 +528,16 @@ impl App {
     }
 
     fn poll_workers(&mut self, ctx: &Context) {
+        while let Some(rx) = &self.icon_rx {
+            match rx.try_recv() {
+                Ok((id, image)) => {
+                    let texture = ctx.load_texture(&id, image, egui::TextureOptions::LINEAR);
+                    self.icons.insert(id, texture);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => self.icon_rx = None,
+            }
+        }
         if let Some(found) = self.scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.scan = None;
             self.apps.extend(found);
@@ -595,12 +628,14 @@ impl App {
                 let bottom = l.top + top + l.row + 16.0 * l.s - l.screen.height();
                 self.scroll_y.target = self.scroll_y.target.max(bottom).min(top);
                 let left = col as f32 * l.pitch();
+                let first = ((left + l.tile.x - view) / l.pitch()).ceil().max(0.0) * l.pitch();
                 let x = &mut self.scroll_x[row].target;
-                *x = x.max(left + l.tile.x - view).min(left);
+                *x = x.max(first).min(left);
             }
         }
 
         // Wheel and trackpad move the view directly, without moving the selection.
+        let now = ctx.input(|i| i.time);
         let (delta, pointer) = ctx.input(|i| (i.smooth_scroll_delta, i.pointer.hover_pos()));
         if self.overlay.is_none() && delta != egui::Vec2::ZERO {
             if delta.x.abs() > delta.y.abs() {
@@ -860,21 +895,44 @@ impl App {
         } else {
             let index = if row == RECENT { self.recent[col] } else { col };
             let app = &self.apps[index];
-            draw::gradient(p, rect, corner, self.gradient.id(), tile_color(&app.name));
+            let brand = match app.id.as_str() {
+                "web:youtube" => Some(Icon::YouTube),
+                "web:spotify" => Some(Icon::Spotify),
+                "web:netflix" => Some(Icon::Netflix),
+                "web:voyo" => Some(Icon::Voyo),
+                _ => None,
+            };
+            let picture = self.icons.get(&app.id);
+            let color = match brand {
+                Some(Icon::Voyo) => Color32::from_rgb(122, 60, 230),
+                Some(_) => Color32::from_rgb(38, 38, 44),
+                None if picture.is_some() => Color32::from_rgb(62, 64, 82),
+                None => tile_color(&app.name),
+            };
+            draw::gradient(p, rect, corner, self.gradient.id(), color);
             let initial = app
                 .name
                 .chars()
                 .next()
                 .map(|c| c.to_uppercase().to_string());
-            draw::text(
-                p,
-                rect.center(),
-                Align2::CENTER_CENTER,
-                initial.as_deref().unwrap_or("?"),
-                56.0 * s,
-                white(235),
-                rect.width(),
-            );
+            if let Some(brand) = brand {
+                draw::icon(p, rect.center(), 80.0 * s * (1.0 + 0.09 * grow), brand);
+            } else if let Some(picture) = picture {
+                let side = rect.height() * 0.74;
+                let area = Rect::from_center_size(rect.center(), vec2(side, side));
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                p.image(picture.id(), area, uv, Color32::WHITE);
+            } else {
+                draw::text(
+                    p,
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    initial.as_deref().unwrap_or("?"),
+                    56.0 * s,
+                    white(235),
+                    rect.width(),
+                );
+            }
             app.name.clone()
         };
         draw::outline(p, rect, corner, 1.0, white(28));
@@ -1104,8 +1162,10 @@ impl App {
     }
 
     fn take_screenshot(&mut self, ctx: &Context) {
-        let ready =
-            self.scan.is_none() && self.loading.is_none() && self.grow.now == self.grow.target;
+        let ready = self.scan.is_none()
+            && self.icon_rx.is_none()
+            && self.loading.is_none()
+            && self.grow.now == self.grow.target;
         let Some(shot) = &mut self.screenshot else {
             return;
         };
@@ -1148,7 +1208,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let layout = Layout::new(ui.max_rect(), self.config.scale);
+        let mut layout = Layout::new(ui.max_rect(), self.config.scale);
         self.keyboard(&ctx);
 
         let rows: &[usize] = if self.config.hide_recent {
