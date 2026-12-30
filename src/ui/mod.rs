@@ -1360,12 +1360,7 @@ impl App {
             }
             return;
         };
-        // Cover fit: crop the texture, never stretch it.
-        let size = texture.resolution_vec2();
-        let scale = (screen.width() / size.x).max(screen.height() / size.y);
-        let part = screen.size() / (size * scale);
-        let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
-        p.image(texture.id(), screen, uv, Color32::WHITE);
+        cover(p, screen, texture, Color32::WHITE);
         draw::fill(p, screen, 0.0, black(120));
     }
 
@@ -1892,6 +1887,15 @@ fn reap(process: Process) {
     if let Process::Child(mut child) = process {
         std::thread::spawn(move || child.wait());
     }
+}
+
+/// Fills the screen with a picture, cropping it and never stretching it.
+fn cover(p: &egui::Painter, screen: Rect, texture: &TextureHandle, tint: Color32) {
+    let size = texture.resolution_vec2();
+    let scale = (screen.width() / size.x).max(screen.height() / size.y);
+    let part = screen.size() / (size * scale);
+    let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
+    p.image(texture.id(), screen, uv, tint);
 }
 
 fn overlay_panel(l: &Layout) -> Rect {

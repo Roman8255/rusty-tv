@@ -50,6 +50,10 @@ impl App {
         ctx.set_cursor_icon(egui::CursorIcon::None);
         ctx.request_repaint_after(Duration::from_secs_f64(MOVE_EVERY));
         draw::fill(p, l.screen, 0.0, Color32::BLACK);
+        // The wallpaper photo, dim enough to go easy on the screen.
+        if let Some(photo) = &self.wallpaper {
+            super::cover(p, l.screen, photo, Color32::from_gray(80));
+        }
         // A walk over the screen that does not quickly repeat.
         let step = (ctx.input(|i| i.time) / MOVE_EVERY).floor() as f32;
         let room = Rect::from_min_max(l.screen.min, l.screen.max).shrink2(vec2(180.0, 90.0) * l.s);

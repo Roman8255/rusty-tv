@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 use super::*;
 use crate::model::Stop;
-use eframe::egui::{RawInput, Shape};
+use eframe::egui::{RawInput, Shape, TextureId};
 
 const CUT: &str = " [cut off]";
 
@@ -11,6 +11,7 @@ pub(super) struct Tv {
     pub app: App,
     pub remote: mpsc::Sender<Remote>,
     time: f64,
+    painted: Vec<TextureId>,
 }
 
 impl Tv {
@@ -40,6 +41,7 @@ impl Tv {
             app,
             remote,
             time: 0.0,
+            painted: Vec::new(),
         }
     }
 
@@ -81,7 +83,24 @@ impl Tv {
             .for_each(|s| read(&s.shape, &mut texts));
         // Nothing here uploads textures.
         output.textures_delta.clear();
+        fn textures(shape: &Shape, out: &mut Vec<TextureId>) {
+            match shape {
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| textures(s, out)),
+                Shape::Noop | Shape::Text(_) => {}
+                other => out.push(other.texture_id()),
+            }
+        }
+        self.painted.clear();
+        for shape in &output.shapes {
+            textures(&shape.shape, &mut self.painted);
+        }
         texts
+    }
+
+    /// How many times a texture is painted in the next frame.
+    pub fn pictures(&mut self, id: TextureId) -> usize {
+        self.draw();
+        self.painted.iter().filter(|&&t| t == id).count()
     }
 
     pub fn sees(&mut self, text: &str) -> bool {
@@ -398,4 +417,17 @@ fn a_locked_app_opens_only_with_the_parent_pin() {
     tv.app.run_action(&ctx, menu::Action::Unlock(id));
     pin(&mut tv, "1470");
     assert!(tv.app.config.locked.is_empty());
+}
+
+#[test]
+fn the_screensaver_shows_the_wallpaper_photo() {
+    let mut tv = Tv::new();
+    let photo = ColorImage::filled([4, 4], Color32::RED);
+    let texture = tv.ctx.load_texture("photo", photo, Default::default());
+    let id = texture.id();
+    tv.app.wallpaper = Some(texture);
+    assert_eq!(tv.pictures(id), 1);
+    // Once behind the home screen, once more over it for the screensaver.
+    tv.app.saver = true;
+    assert_eq!(tv.pictures(id), 2);
 }
