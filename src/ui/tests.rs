@@ -537,6 +537,22 @@ fn all_settings_window_toggles_and_comes_back() {
 }
 
 #[test]
+fn typing_in_the_settings_window_finds_a_setting() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    tv.press_setting("All settings");
+    tv.remote.send(Remote::Text("clock".into())).unwrap();
+    assert!(tv.sees("Results"));
+    let was = tv.app.config.clock_12h;
+    tv.app.handle_key(&ctx, Key::Ok);
+    assert_ne!(tv.app.config.clock_12h, was);
+    // Back first forgets what was typed, and only then closes.
+    tv.app.handle_key(&ctx, Key::Back);
+    tv.app.handle_key(&ctx, Key::Back);
+    assert_eq!(tv.app.overlay, None);
+}
+
+#[test]
 fn recent_shows_only_the_last_two() {
     let mut tv = Tv::new();
     let ids: Vec<String> = tv.app.apps.iter().take(4).map(|a| a.id.clone()).collect();
