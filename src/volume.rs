@@ -286,7 +286,7 @@ fn render(level: f32, muted: bool, under: &[u8]) -> Vec<u8> {
 /// Where the bar is drawn: a layer above everything in the Wayland kiosk,
 /// else an X window of our own.
 enum Screen {
-    X11(Bar),
+    X11(Box<Bar>),
     Wayland(Box<crate::wayland::Overlay>),
 }
 
@@ -296,7 +296,7 @@ impl Screen {
             let overlay = crate::wayland::Overlay::new(WIDTH, HEIGHT, LEFT)?;
             return Some(Self::Wayland(Box::new(overlay)));
         }
-        Bar::new().map(Self::X11)
+        Bar::new().map(|bar| Self::X11(Box::new(bar)))
     }
 
     fn show(&mut self, level: f32, muted: bool) {
@@ -321,7 +321,7 @@ impl Screen {
 fn translucent(level: f32, muted: bool) -> Vec<u8> {
     let mut pixels = render(level, muted, &[]);
     let (width, height) = (f32::from(WIDTH), f32::from(HEIGHT));
-    for (i, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let px = (i % usize::from(WIDTH)) as f32 + 0.5;
         let py = (i / usize::from(WIDTH)) as f32 + 0.5;
         let card = cover(rounded(px, py, (0.0, 0.0, width, height), width / 2.0));
