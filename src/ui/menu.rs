@@ -21,6 +21,8 @@ pub enum Action {
     Unlock(String),
     Remove(String),
     ShowHidden,
+    /// Between the television and the computer version of an app.
+    SwitchVersion(String),
     /// Asks before doing it.
     AskPower(Power),
     Power(Power),

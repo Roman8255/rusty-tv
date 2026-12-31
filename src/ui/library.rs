@@ -82,11 +82,20 @@ impl App {
 
     pub(super) fn open_library(&mut self) {
         let hidden = self.config.hidden.len();
-        let menu = Menu::new("Apps")
+        let mut menu = Menu::new("Apps")
             .info("Right-click an app, press M, or use Options on the phone")
             .info("to favourite, move or hide it. Add web apps in the phone's More tab.")
-            .item(format!("Show hidden apps ({hidden})"), Action::ShowHidden)
-            .item("Close", Action::Close);
+            .info("A version applies the next time the app is started.")
+            .item(format!("Show hidden apps ({hidden})"), Action::ShowHidden);
+        for &(id, name, ..) in apps::VERSIONS {
+            let desktop = self.config.desktop_apps.iter().any(|d| d == id);
+            let version = if desktop { "desktop" } else { "TV" };
+            menu = menu.item(
+                format!("{name}: {version} version"),
+                Action::SwitchVersion(id.to_string()),
+            );
+        }
+        let menu = menu.item("Close", Action::Close);
         self.open_menu(menu);
     }
 
@@ -105,6 +114,16 @@ impl App {
             Action::Casting => return self.toggle_casting(ctx),
             Action::AddonsFolder => return self.open_addons(ctx),
             Action::Quit => return ctx.send_viewport_cmd(ViewportCommand::Close),
+            Action::SwitchVersion(id) => {
+                if config.desktop_apps.contains(&id) {
+                    config.desktop_apps.retain(|d| d != &id);
+                } else {
+                    config.desktop_apps.push(id);
+                }
+                apps::choose_versions(&mut self.apps, &config.desktop_apps);
+                self.save();
+                return self.open_library();
+            }
             Action::Open(id) => {
                 if let Some(index) = self.apps.iter().position(|a| a.id == id) {
                     self.launch(ctx, index);

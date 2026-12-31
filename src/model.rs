@@ -149,6 +149,8 @@ pub struct Config {
     pub favorites: Vec<String>,
     /// App ids left off the home screen.
     pub hidden: Vec<String>,
+    /// App ids opened as on a computer, though they have a television version.
+    pub desktop_apps: Vec<String>,
     /// Web apps added from the phone.
     pub web_apps: Vec<WebApp>,
     /// Start with the computer.
