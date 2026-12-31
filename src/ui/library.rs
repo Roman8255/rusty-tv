@@ -192,6 +192,7 @@ mod tests {
                 "YouTube",
                 "Netflix",
                 "Orange TV",
+                "Magio GO",
                 "Fireplace",
                 "Rain",
                 "Waterfall"

@@ -112,12 +112,15 @@ const TV_BROWSER: &str = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.5) AppleWebKit/5
 
 /// TV and streaming services without a drawn logo: their tile is their name on
 /// their colour. Key, name, address, colour.
-const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[(
-    "orangetv",
-    "Orange TV",
-    "https://tv.orange.sk",
-    [222, 100, 0],
-)];
+const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[
+    (
+        "orangetv",
+        "Orange TV",
+        "https://tv.orange.sk",
+        [222, 100, 0],
+    ),
+    ("magio", "Magio GO", "https://www.magiogo.sk", [206, 0, 110]),
+];
 
 /// The tile colour of one of `SERVICES`.
 pub fn service_color(id: &str) -> Option<[u8; 3]> {
