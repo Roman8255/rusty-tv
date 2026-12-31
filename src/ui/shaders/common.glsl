@@ -11,6 +11,8 @@ uniform sampler2D u_moving;
 uniform float u_time;
 uniform float u_aspect;
 uniform float u_fade;
+#define SPARKS 22
+uniform vec3 u_sparks[SPARKS];
 
 // Smooth noise from one texture fetch.
 float noise(vec2 p) {

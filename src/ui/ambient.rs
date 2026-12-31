@@ -59,6 +59,13 @@ impl App {
 
     /// The sound ends with the picture, however that was left, and waits behind other apps.
     pub(super) fn tick_ambient(&mut self, ctx: &Context) {
+        if let Some(Overlay::Ambient(scene)) = self.overlay {
+            if gpu::broken(&self.ambient.gpu, scene) {
+                self.overlay = None;
+                let now = ctx.input(|i| i.time);
+                self.toast = Some(("This screen cannot draw that scene.".to_string(), now + 5.0));
+            }
+        }
         match self.overlay {
             Some(Overlay::Ambient(scene)) if self.hub_focused => {
                 if self.ambient.sound.is_none() {
@@ -73,7 +80,14 @@ impl App {
     pub(super) fn paint_ambient(&self, p: &Painter, l: &Layout, scene: Scene, fade: f32) {
         let now = p.ctx().input(|i| i.time);
         // Pictures are taken in the first moments, when nothing has moved yet.
-        let t = now + if self.screenshot.is_some() { 7.3 } else { 0.0 };
+        let later = std::env::var("RUSTY_TV_SCENE_TIME").ok();
+        let later = later.and_then(|v| v.parse().ok()).unwrap_or(7.3);
+        let t = now
+            + if self.screenshot.is_some() {
+                later
+            } else {
+                0.0
+            };
         let screen = l.screen;
         // A Raspberry Pi draws the soft, moving parts smaller.
         let detail = if cfg!(target_os = "linux") && cfg!(not(target_arch = "x86_64")) {

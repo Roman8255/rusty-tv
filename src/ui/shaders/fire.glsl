@@ -119,10 +119,12 @@ vec4 moving(vec2 p) {
         float n = fbm(s + 1.7 * warp);
         float x = q.x + 0.13 * warp.x * smoothstep(0.0, 0.45, q.y);
         float width = 0.31 - 0.08 * k;
-        float tall = (0.45 - 0.08 * k) * (0.65 + 0.75 * noise(vec2(x * 9.0 + k * 7.0, t * 1.6)));
-        float body = (1.0 - pow(abs(x) / width, 2.0)) * (1.0 - max(q.y, 0.0) / tall);
+        float tall = (0.41 - 0.08 * k) * (0.65 + 0.75 * noise(vec2(x * 9.0 + k * 7.0, t * 1.6)));
+        float side = 1.0 - (x * x) / (width * width);
+        float rise = 1.0 - max(q.y, 0.0) / tall;
+        // Two negatives must not multiply into a flame in the corners.
+        float body = (side > 0.0 && rise > 0.0) ? side * rise : min(side, rise);
         float heat = clamp(body * 1.08 + (n - 0.51) * 2.8, 0.0, 1.0) * smoothstep(-0.035, 0.035, q.y);
-        heat *= step(abs(x), width * 1.25);
         vec3 ramp = mix(vec3(0.55, 0.03, 0.0), vec3(1.0, 0.38, 0.02), smoothstep(0.08, 0.45, heat));
         ramp = mix(ramp, vec3(1.0, 0.68, 0.12), smoothstep(0.5, 0.82, heat));
         ramp = mix(ramp, vec3(1.0, 0.9, 0.55), smoothstep(0.86, 1.0, heat));
@@ -133,14 +135,11 @@ vec4 moving(vec2 p) {
     float cracks = smoothstep(0.56, 0.75, fbm(p * vec2(34.0, 55.0)));
     float pulse = 0.55 + 0.9 * noise(p * 14.0 + vec2(0.0, t * 0.8));
     glow += vec3(1.0, 0.33, 0.04) * bed * cracks * pulse * 1.3;
-    // Sparks.
-    for (int i = 0; i < 22; i++) {
-        vec4 r = rnd(vec2(float(i), 71.0));
-        float life = fract(t * (0.16 + 0.35 * r.r) + r.g);
-        vec2 at = vec2((r.b - 0.5) * 0.4 + 0.09 * (noise(vec2(t * 0.9, float(i) * 3.0)) - 0.5) * life * 3.0,
-                       0.28 + life * (0.25 + 0.3 * r.a));
-        vec2 d = (p - at) * vec2(1.0, 0.5);
-        glow += vec3(1.0, 0.6, 0.2) * (1.0 - life) * exp(-dot(d, d) * 130000.0) * 2.5;
+    // Sparks: x, y and how bright, worked out once a frame.
+    for (int i = 0; i < SPARKS; i++) {
+        vec3 spark = u_sparks[i];
+        vec2 d = (p - spark.xy) * vec2(1.0, 0.5);
+        glow += vec3(1.0, 0.6, 0.2) * spark.z * exp(-dot(d, d) * 130000.0) * 2.5;
     }
     // Halo around the fire, and a little smoke above it.
     vec2 h = (p - vec2(0.0, 0.32)) * vec2(1.0, 1.25);

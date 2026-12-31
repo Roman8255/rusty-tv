@@ -476,6 +476,23 @@ fn leaving_the_audio_calibration_cancels_it() {
 }
 
 #[test]
+fn a_tap_that_moves_presses_and_releases_at_once_clicks() {
+    use eframe::egui::{Event, PointerButton};
+    let mut tv = Tv::new();
+    tv.draw();
+    let l = Layout::new(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0)), 0);
+    let pos = tv.app.address_rect(&l).center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    tv.draw_with(vec![Event::PointerMoved(pos), button(true), button(false)]);
+    assert!(matches!(tv.app.overlay, Some(Overlay::Pair { .. })));
+}
+
+#[test]
 fn a_screen_scaled_up_threefold_still_fits() {
     // 1920x1080 at the factor a TV with a made-up physical size leads to.
     let small = Layout::new(Rect::from_min_size(pos2(0.0, 0.0), vec2(604.0, 340.0)), 100);

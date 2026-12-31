@@ -1076,6 +1076,7 @@ fn live(conn: Timed, req: Request, shared: &Shared) {
     let watching = Viewer::new(shared);
     let mut screen = None;
     let mut last = Vec::new();
+    let mut failed = 0;
     let mut taken: Option<Instant> = None;
     loop {
         let message = ws.read();
@@ -1108,7 +1109,14 @@ fn live(conn: Timed, req: Request, shared: &Shared) {
             let _ = ws.send(Message::text(r#"{"t":"none"}"#));
             break;
         };
-        let reply = match screen.jpeg() {
+        let picture = screen.jpeg();
+        failed = if picture.is_some() { 0 } else { failed + 1 };
+        // Never a picture: this system will not give one, say so.
+        if last.is_empty() && failed >= 3 {
+            let _ = ws.send(Message::text(r#"{"t":"none"}"#));
+            break;
+        }
+        let reply = match picture {
             Some(picture) if picture != last => {
                 last = picture.clone();
                 Message::binary(picture)

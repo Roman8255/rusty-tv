@@ -42,6 +42,7 @@ struct Program {
     time: Option<glow::UniformLocation>,
     aspect: Option<glow::UniformLocation>,
     fade: Option<glow::UniformLocation>,
+    sparks: Option<glow::UniformLocation>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +60,7 @@ struct State {
     still: Target,
     moving: Target,
     programs: [Option<[Program; 3]>; 3],
+    broken: [bool; 3],
     /// The scene and size the still picture was painted for.
     painted: Option<(usize, [i32; 2])>,
 }
@@ -70,6 +72,32 @@ pub struct Shot {
     pub fade: f32,
     /// Height the moving parts are drawn at; less is cheaper and softer.
     pub detail: i32,
+}
+
+/// Where each spark is and how bright: x, y, strength.
+fn sparks(time: f32) -> [f32; 22 * 3] {
+    let mut out = [0.0; 22 * 3];
+    for (i, spark) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let random = |k: f32| ((i as f32 * 12.9898 + k * 78.233).sin() * 43758.547).rem_euclid(1.0);
+        let life = (time * (0.16 + 0.35 * random(1.0)) + random(2.0)).fract();
+        let sway = (time * 0.9 + i as f32 * 3.0).sin() * 0.06 * life;
+        *spark = [
+            (random(3.0) - 0.5) * 0.4 + sway,
+            0.28 + life * (0.25 + 0.3 * random(4.0)),
+            1.0 - life,
+        ];
+    }
+    out
+}
+
+/// Whether a scene could not be built here; it is not tried again.
+pub fn broken(gpu: &Gpu, scene: Scene) -> bool {
+    // Never waits: the drawing thread holds this while it works.
+    gpu.0.try_lock().is_ok_and(|state| match &*state {
+        Some(Ok(state)) => state.broken[scene as usize],
+        Some(Err(_)) => true,
+        None => false,
+    })
 }
 
 /// The shape that paints one frame over `rect`.
@@ -168,7 +196,13 @@ unsafe fn compile(
         gl.shader_source(shader, &source);
         gl.compile_shader(shader);
         if !gl.get_shader_compile_status(shader) {
-            return Err(gl.get_shader_info_log(shader));
+            let log = gl.get_shader_info_log(shader);
+            gl.delete_shader(shader);
+            for shader in shaders {
+                gl.delete_shader(shader);
+            }
+            gl.delete_program(program);
+            return Err(log);
         }
         gl.attach_shader(program, shader);
         shaders.push(shader);
@@ -179,7 +213,9 @@ unsafe fn compile(
         gl.delete_shader(shader);
     }
     if !gl.get_program_link_status(program) {
-        return Err(gl.get_program_info_log(program));
+        let log = gl.get_program_info_log(program);
+        gl.delete_program(program);
+        return Err(log);
     }
     gl.use_program(Some(program));
     for (name, unit) in [("u_noise", 0), ("u_still", 1), ("u_moving", 2)] {
@@ -190,6 +226,7 @@ unsafe fn compile(
         time: gl.get_uniform_location(program, "u_time"),
         aspect: gl.get_uniform_location(program, "u_aspect"),
         fade: gl.get_uniform_location(program, "u_fade"),
+        sparks: gl.get_uniform_location(program, "u_sparks"),
     })
 }
 
@@ -228,6 +265,7 @@ impl State {
             still: empty()?,
             moving: empty()?,
             programs: [None, None, None],
+            broken: [false; 3],
             painted: None,
         })
     }
@@ -244,13 +282,18 @@ impl State {
             return Ok(());
         }
         let index = shot.scene as usize;
+        if self.broken[index] {
+            return Ok(());
+        }
         if self.programs[index].is_none() {
-            let source = SCENES[index];
-            self.programs[index] = Some([
-                compile(gl, self.version, source, 0)?,
-                compile(gl, self.version, source, 1)?,
-                compile(gl, self.version, source, 2)?,
-            ]);
+            let build = |pass| compile(gl, self.version, SCENES[index], pass);
+            match (|| Ok::<_, String>([build(0)?, build(1)?, build(2)?]))() {
+                Ok(programs) => self.programs[index] = Some(programs),
+                Err(error) => {
+                    self.broken[index] = true;
+                    return Err(error);
+                }
+            }
         }
         let low = shot.detail.min(height);
         let sizes = [[width, height], [width * low / height, low]];
@@ -277,8 +320,10 @@ impl State {
         }
 
         let aspect = width as f32 / height as f32;
+        let sparks = sparks(shot.time);
         let run = |program: &Program| {
             gl.use_program(Some(program.id));
+            gl.uniform_3_f32_slice(program.sparks.as_ref(), &sparks);
             gl.uniform_1_f32(program.time.as_ref(), shot.time);
             gl.uniform_1_f32(program.aspect.as_ref(), aspect);
             gl.uniform_1_f32(program.fade.as_ref(), shot.fade);
