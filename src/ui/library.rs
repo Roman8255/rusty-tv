@@ -194,6 +194,7 @@ mod tests {
                 "Orange TV",
                 "Magio GO",
                 "JOJ Play",
+                "STVR",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
