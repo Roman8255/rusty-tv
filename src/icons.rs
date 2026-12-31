@@ -10,6 +10,70 @@ use std::path::{Path, PathBuf};
 const MAX_FILE: u64 = 24 * 1024 * 1024;
 const SIZE: u32 = 192;
 
+/// Where each service keeps the icon of its own website. The logos belong to the
+/// services, so none ships with Rusty TV: every device asks the service itself,
+/// as a browser does for a bookmark, and keeps the answer.
+pub const LOGOS: &[(&str, &str)] = &[
+    (
+        "voyo",
+        "https://cmesk-ott-images-svod.ssl.cdn.cra.cz/r152x152/1bd1563c-ddee-41a4-a11e-9421034b48ca.png",
+    ),
+    ("orangetv", "https://tv.orange.sk/favicon.png"),
+    ("magio", "https://www.magiogo.sk/apple-touch-icon-152x152.png"),
+    ("jojplay", "https://play.joj.sk/joj/favicons/apple-touch-icon.png"),
+    ("stvr", "https://www.stvr.sk/apple-touch-icon.png"),
+    (
+        "antiktv",
+        "https://web.antik.sk/cdn/shop/files/favicon2.jpg?crop=center&height=180&v=1763112365&width=180",
+    ),
+    (
+        "disneyplus",
+        "https://static-assets.bamgrid.com/product/disneyplus/favicons/disPlus-favicon-180x180.7d56f648dc95f59172193519.png",
+    ),
+    ("hbomax", "https://www.hbomax.com/dotcom/img/hbomax/apple-touch-icon.png"),
+    (
+        "primevideo",
+        "https://m.media-amazon.com/images/G/01/digital/video/DVUI/favicons/apple-touch-icon-144x144.png",
+    ),
+    ("twitch", "https://www.twitch.tv/apple-touch-icon.png"),
+];
+
+/// The kept logo of a service, fetched first if `ask` and there is none yet.
+pub fn logo(key: &str, url: &str, ask: bool) -> Option<ColorImage> {
+    if cfg!(test) {
+        return None;
+    }
+    let folder = crate::model::data_dir().join("logos");
+    let kept = folder.join(key);
+    if ask && !kept.is_file() {
+        std::fs::create_dir_all(&folder).ok()?;
+        // Under another name until it is whole.
+        let part = folder.join(format!("{key}.part"));
+        let done = std::process::Command::new("curl")
+            .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https"])
+            .args(["--max-time", "20", "--max-filesize", "1000000", "-o"])
+            .arg(&part)
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .ok()?;
+        if !done.success() || read(&part).and_then(|b| decode(&b)).is_none() {
+            let _ = std::fs::remove_file(&part);
+            return None;
+        }
+        std::fs::rename(&part, &kept).ok()?;
+    }
+    decode(&read(&kept)?)
+}
+
+/// PNG or JPEG.
+fn decode(bytes: &[u8]) -> Option<ColorImage> {
+    let image = image::load_from_memory(bytes).ok()?;
+    let image = image.thumbnail(SIZE, SIZE).into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
+}
+
 pub fn load(app: &AppEntry) -> Option<ColorImage> {
     let bytes = if cfg!(target_os = "macos") {
         let Target::Path(bundle) = &app.target else {

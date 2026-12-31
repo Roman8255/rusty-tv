@@ -359,6 +359,12 @@ impl App {
                         ctx.request_repaint();
                     }
                 }
+                for &(key, url) in icons::LOGOS {
+                    if let Some(image) = icons::logo(key, url, !model::demo()) {
+                        let _ = icon_tx.send((format!("web:{key}"), image));
+                        ctx.request_repaint();
+                    }
+                }
                 drop(icon_tx);
                 ctx.request_repaint();
             });
@@ -1954,7 +1960,15 @@ impl App {
             .chars()
             .next()
             .map(|c| c.to_uppercase().to_string());
-        if let Some(brand) = brand {
+        // A service's own logo, once it is here, instead of its name.
+        let own = picture.filter(|_| service.is_some() || brand == Some(Icon::Voyo));
+        if let Some(picture) = own {
+            let side = rect.height() * 0.74;
+            let area = Rect::from_center_size(rect.center(), vec2(side, side));
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let shape = egui::epaint::RectShape::filled(area, side * 0.22, Color32::WHITE);
+            p.add(shape.with_texture(picture.id(), uv));
+        } else if let Some(brand) = brand {
             draw::icon(p, rect.center(), 80.0 * s * (1.0 + 0.09 * grow), brand);
         } else if service.is_some() {
             draw::text(
