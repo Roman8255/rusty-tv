@@ -142,9 +142,9 @@ impl App {
             return;
         };
         // Whatever the setting opens, closing it comes back here.
-        self.settings_back = self.overlay.take();
+        self.back_to = self.overlay.take();
         self.open_tile(ctx, TILES[tile].0);
-        self.return_to_settings();
+        self.reopen();
     }
 
     /// Back from a list to the sections, and from the sections out.
@@ -166,15 +166,15 @@ impl App {
             }
             _ => {
                 self.overlay = None;
-                self.return_to_settings();
+                self.reopen();
             }
         }
     }
 
-    pub(super) fn return_to_settings(&mut self) {
+    pub(super) fn reopen(&mut self) {
         if self.overlay.is_none() {
-            if let Some(back) = self.settings_back.take() {
-                if !self.config.kids {
+            if let Some(back) = self.back_to.take() {
+                if !(self.config.kids && matches!(back, Overlay::Settings { .. })) {
                     self.overlay = Some(back);
                 }
             }
@@ -250,7 +250,7 @@ impl App {
             TEXT,
             200.0 * s,
         );
-        let field = Rect::from_min_size(window.min + vec2(20.0, 72.0) * s, vec2(230.0, 40.0) * s);
+        let field = Rect::from_min_size(window.min + vec2(20.0, 72.0) * s, vec2(210.0, 40.0) * s);
         draw::fill(p, field, 10.0 * s, white(18));
         let typing = !self.settings_query.is_empty();
         if typing {
@@ -352,7 +352,7 @@ fn panel(l: &Layout) -> Rect {
 
 fn side_rect(l: &Layout, i: usize) -> Rect {
     let min = panel(l).min + vec2(20.0, 126.0 + i as f32 * 46.0) * l.s;
-    Rect::from_min_size(min, vec2(230.0, 40.0) * l.s)
+    Rect::from_min_size(min, vec2(210.0, 40.0) * l.s)
 }
 
 fn row_rect(l: &Layout, i: usize) -> Rect {

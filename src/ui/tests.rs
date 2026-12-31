@@ -553,6 +553,22 @@ fn typing_in_the_settings_window_finds_a_setting() {
 }
 
 #[test]
+fn the_all_apps_card_opens_a_window_that_can_be_searched() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    tv.app.focus.set(APPS, 0);
+    tv.app.handle_key(&ctx, Key::Ok);
+    assert_eq!(tv.app.overlay, Some(Overlay::AllApps { pick: 0 }));
+    tv.remote.send(Remote::Text("spot".into())).unwrap();
+    assert!(tv.sees("Spotify"));
+    assert_eq!(tv.app.grid().len(), 1);
+    tv.app.handle_key(&ctx, Key::Back);
+    assert!(tv.app.grid().len() > 1);
+    tv.app.handle_key(&ctx, Key::Back);
+    assert_eq!(tv.app.overlay, None);
+}
+
+#[test]
 fn recent_shows_only_the_last_two() {
     let mut tv = Tv::new();
     let ids: Vec<String> = tv.app.apps.iter().take(4).map(|a| a.id.clone()).collect();
