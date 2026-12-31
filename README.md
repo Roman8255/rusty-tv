@@ -118,7 +118,7 @@ Release archives are not code-signed or notarized, so macOS and Windows will war
 ### Raspberry Pi as a TV (kiosk)
 
 `packaging/kiosk/` starts Rusty TV alone on X with Openbox, and keeps an AirPlay receiver running for screen
-mirroring from iPhone, iPad and Mac. Install `openbox x11-utils x11-xserver-utils uxplay` with the GStreamer
+mirroring from iPhone, iPad and Mac. Install `openbox x11-utils x11-xserver-utils xdotool uxplay` with the GStreamer
 plugins (`base`, `good`, `bad`, `libav`, `x`, `pulseaudio`), then:
 
 ```sh
