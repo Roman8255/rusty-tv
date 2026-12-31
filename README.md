@@ -129,8 +129,8 @@ sudo reboot
 
 It installs what is needed, builds Rusty TV and sets the Pi to start it alone on the screen. What it sets up:
 every app opens fullscreen, an AirPlay receiver for mirroring from iPhone, iPad and Mac (no PIN: anyone on your
-network can mirror to the TV), Bluetooth for passkey sign-in, and H.264 on YouTube, which the Pi 4 decodes in
-hardware. To update: `git pull`, then run the script again.
+network can mirror to the TV), Bluetooth for passkey sign-in, and video settings for Chromium: no GPU compositing
+(under X11 it drops half the frames of a Full HD video) and H.264 at up to 30 fps on YouTube. To update: `git pull`, then run the script again.
 
 ## Security of the remote
 
