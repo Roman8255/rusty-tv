@@ -264,6 +264,9 @@ pub struct App {
 
     hub_focused: bool,
     injector: Option<Injector>,
+    /// Where the open link window was sent, to find it again.
+    #[cfg(target_os = "linux")]
+    link_url: Option<String>,
     #[cfg(target_os = "linux")]
     volume: Option<std::sync::mpsc::Sender<Key>>,
 
@@ -371,6 +374,8 @@ impl App {
             running: Vec::new(),
             hub_focused: true,
             injector: None,
+            #[cfg(target_os = "linux")]
+            link_url: None,
             #[cfg(target_os = "linux")]
             volume: crate::volume::start(),
             gradient: draw::gradient_texture(&ctx),
@@ -522,6 +527,10 @@ impl App {
         } else {
             apps::launch(&link)
         };
+        #[cfg(target_os = "linux")]
+        {
+            self.link_url = Some(url.clone());
+        }
         self.toast = Some(match opened {
             Ok(process) => {
                 // While a link window is open, the browser hands the next one
@@ -542,11 +551,13 @@ impl App {
         let Some((_, process)) = self.running.iter().find(|(open, _)| open == id) else {
             return;
         };
-        // In the Wayland kiosk a window is found by the name Chromium gives it.
+        // In the Wayland kiosk a web app's window is found by the name Chromium gives it.
         #[cfg(target_os = "linux")]
         let raised = if crate::wayland::display().is_some() {
-            let host = if id == apps::GAMES {
+            let url = if id == apps::GAMES {
                 Some(self.info.games_url.clone())
+            } else if id == LINK {
+                self.link_url.clone()
             } else {
                 self.apps
                     .iter()
@@ -556,14 +567,11 @@ impl App {
                         _ => None,
                     })
             };
-            let host = host.and_then(|url| {
-                let rest = url.split("//").nth(1)?;
-                rest.split(['/', ':', '?', '#']).next().map(str::to_string)
-            });
-            crate::wayland::activate(|app, title| match &host {
-                Some(host) => app.starts_with(&format!("chrome-{host}__")),
-                None => title != "Rusty TV" && app != "rusty-tv",
-            })
+            match url.as_deref().and_then(apps::window_name) {
+                Some(name) => crate::wayland::activate(|app, _| app.starts_with(&name)),
+                // Other programs are X windows there, as in the X session.
+                None => process.raise(),
+            }
         } else {
             process.raise()
         };

@@ -354,6 +354,17 @@ fn parse_exec(exec: &str) -> Vec<String> {
     args
 }
 
+/// How Chromium names an `--app=url` window on Wayland: `chrome-` and the host,
+/// then the path with its slashes turned into underscores.
+#[cfg(any(target_os = "linux", test))]
+pub fn window_name(url: &str) -> Option<String> {
+    let rest = url.split_once("//")?.1;
+    let rest = rest.split(['?', '#']).next()?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.split(':').next()?;
+    Some(format!("chrome-{host}__{}-", path.replace('/', "_")))
+}
+
 /// A Chromium-based browser that supports `--app`. Chrome and Edge come first
 /// because Chromium usually lacks the DRM that Netflix and Spotify need.
 fn chromium() -> Option<PathBuf> {
@@ -494,6 +505,15 @@ pub fn launch(app: &AppEntry) -> std::io::Result<Process> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_windows_as_chromium_does() {
+        let name = |url| window_name(url).unwrap();
+        assert_eq!(name("https://www.youtube.com"), "chrome-www.youtube.com__-");
+        assert_eq!(name("http://127.0.0.1:6767/tv#1"), "chrome-127.0.0.1__tv-");
+        assert_eq!(name("https://a.sk/x/y?q=1"), "chrome-a.sk__x_y-");
+        assert_eq!(window_name("nothing"), None);
+    }
 
     #[test]
     fn exec_strips_field_codes_and_keeps_quotes() {
