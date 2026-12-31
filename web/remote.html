@@ -58,7 +58,7 @@
   .dpad [data-key=ok] { grid-area:2/2; background:var(--card2); font-size:20px; font-weight:600 }
   .dpad [data-key=right] { grid-area:2/3 } .dpad [data-key=down] { grid-area:3/2 }
   .pads { flex:1; min-height:0; display:grid; grid-template:1fr 56px / 1fr 56px; gap:10px }
-  .surface { background:var(--card); border-radius:18px; touch-action:none; display:flex; align-items:center; justify-content:center;
+  .surface { position:relative; background:var(--card); border-radius:18px; touch-action:none; display:flex; align-items:center; justify-content:center;
     color:var(--dim); font-size:13px; text-align:center; overflow:hidden }
   .surface.on { background:#242426 }
   #pad { grid-area:1/1 } #vstrip { grid-area:1/2 } #hstrip { grid-area:2/1 }
@@ -276,7 +276,7 @@ $("pin").addEventListener("input", () => { if ($("pin").value.length === 6) $("p
 
 // ---------- buttons ----------
 const buzz = () => { if (navigator.vibrate) navigator.vibrate(18); };
-if (!navigator.vibrate) all("#app button").forEach(button => {
+if (!navigator.vibrate) all("#app button, #pad").forEach(button => {
   const label = document.createElement("label"), tick = document.createElement("input");
   label.className = "hap";
   label.setAttribute("aria-hidden", "true");
@@ -362,7 +362,8 @@ function surface(el, mode) {
   let most = 0, travel = 0, began = 0;
   el.addEventListener("pointerdown", e => {
     e.preventDefault();
-    try { el.setPointerCapture(e.pointerId); } catch {}
+    // A captured pointer would send the click past the label that makes iOS tick.
+    if (navigator.vibrate) try { el.setPointerCapture(e.pointerId); } catch {}
     if (!fingers.size) { most = 0; travel = 0; began = e.timeStamp; }
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp });
     most = Math.max(most, fingers.size);
