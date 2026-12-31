@@ -196,6 +196,7 @@ mod tests {
                 "JOJ Play",
                 "STVR",
                 "Antik TV",
+                "O2 TV",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
