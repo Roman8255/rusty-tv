@@ -39,7 +39,25 @@ fn icon() -> egui::IconData {
         .unwrap_or_default()
 }
 
+/// When the X server goes away under a window that is drawing, as it does when a
+/// TV session is stopped, winit panics. A core dump then takes long enough to keep
+/// the remote's port from the next start, so just leave.
+#[cfg(target_os = "linux")]
+fn leave_quietly_when_the_display_goes() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        let from_winit = info.location().is_some_and(|l| l.file().contains("winit-"));
+        let message = info.payload().downcast_ref::<String>();
+        if from_winit && message.is_some_and(|m| m.contains("Connection(")) {
+            std::process::exit(1);
+        }
+    }));
+}
+
 fn main() -> eframe::Result {
+    #[cfg(target_os = "linux")]
+    leave_quietly_when_the_display_goes();
     // Also how an update checks that a downloaded program runs at all.
     if std::env::args().any(|a| a == "--version") {
         println!("rusty-tv {}", update::CURRENT);

@@ -23,6 +23,21 @@ vec4 moss(vec2 p, float amount) {
     return vec4(c, smoothstep(0.68, 0.82, cover));
 }
 
+vec2 boulder_at(int i) {
+    vec4 r = rnd(vec2(float(i), 90.0));
+    return vec2((i < 3 ? -1.0 : 1.0) * (0.2 + 0.45 * r.r), 0.04 + 0.17 * r.g);
+}
+// Below zero inside boulder i.
+float boulder(vec2 p, int i) {
+    vec4 r = rnd(vec2(float(i), 90.0));
+    vec2 at = boulder_at(i);
+    vec2 size = vec2(0.09, 0.05) * (1.3 - at.y * 2.5) * (0.7 + 0.6 * r.b);
+    float d = length((p - at) / size) - 1.0;
+    // Too far to matter, and the noise costs.
+    if (d > 0.6) return d;
+    return d + 0.5 * (fbm3(p * 28.0 + r.a * 30.0) - 0.5);
+}
+
 vec4 still(vec2 p) {
     // Sky, haze and far forest.
     vec3 c = mix(vec3(0.78, 0.88, 0.9), vec3(0.28, 0.52, 0.78), smoothstep(0.75, 1.0, p.y));
@@ -62,6 +77,15 @@ vec4 still(vec2 p) {
         float blade = smoothstep(0.55, 0.75, noise(vec2(p.x * 130.0 + 6.0 * p.y, p.y * 18.0)));
         float near = smoothstep(0.06, 0.0, abs(p.y - wall_top + 0.015));
         c = mix(c, vec3(0.08, 0.22, 0.05) * (0.7 + p.y), blade * near);
+    }
+    for (int i = 0; i < 6; i++) {
+        if (boulder(p, i) < 0.0) {
+            vec2 at = boulder_at(i);
+            float up = (p.y - at.y) / 0.05;
+            vec4 green = moss(p, 0.15 * smoothstep(-0.2, 0.8, up));
+            vec3 stone = rock(p, 13.0) * (0.45 + 0.7 * smoothstep(-1.0, 1.0, up));
+            c = mix(stone, green.rgb, green.a);
+        }
     }
     return vec4(c, 1.0);
 }
@@ -136,20 +160,11 @@ vec3 combine(vec2 p, vec3 base, vec4 m) {
             * exp(-abs(p.x) * 4.5) * exp(-depth * 2.0);
         c = mix(c, vec3(0.85, 0.94, 0.95), foam);
         c += vec3(0.3, 0.42, 0.4) * smoothstep(0.34, 0.5, chop) * (1.0 - depth * 0.6);
-        // Boulders standing in the shallows.
+        // Boulders standing in the shallows: painted once, only their wash moves.
         for (int i = 0; i < 6; i++) {
-            vec4 r = rnd(vec2(float(i), 90.0));
-            float side = i < 3 ? -1.0 : 1.0;
-            vec2 at = vec2(side * (0.2 + 0.45 * r.r), 0.04 + 0.17 * r.g);
-            vec2 size = vec2(0.09, 0.05) * (1.3 - at.y * 2.5) * (0.7 + 0.6 * r.b);
-            float d = length((p - at) / size) - 1.0 + 0.5 * (fbm3(p * 28.0 + r.a * 30.0) - 0.5);
-            if (d < 0.0) {
-                vec4 green = moss(p, 0.15 * smoothstep(-0.2, 0.8, (p.y - at.y) / size.y));
-                vec3 stone = rock(p, 13.0) * (0.45 + 0.7 * smoothstep(-1.0, 1.0, (p.y - at.y) / size.y));
-                c = mix(stone, green.rgb, green.a);
-            } else {
-                c = mix(c, vec3(0.8, 0.9, 0.92), smoothstep(0.22, 0.0, d) * step(p.y, at.y) * (0.4 + 0.4 * chop));
-            }
+            float d = boulder(p, i);
+            if (d < 0.0) c = base;
+            else c = mix(c, vec3(0.8, 0.9, 0.92), smoothstep(0.22, 0.0, d) * step(p.y, boulder_at(i).y) * (0.4 + 0.4 * chop));
         }
     }
     c = c * (1.0 - m.a) + m.rgb;

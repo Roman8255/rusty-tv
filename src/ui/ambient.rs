@@ -92,7 +92,11 @@ impl App {
         // A Raspberry Pi works on fewer pixels and lets the screen stretch them.
         // Rain has nearly everything moving, so its moving parts are the picture.
         let (size, detail) = if cfg!(target_os = "linux") && cfg!(not(target_arch = "x86_64")) {
-            (720, if scene == Scene::Rain { 480 } else { 320 })
+            match scene {
+                Scene::Fire => (720, 320),
+                Scene::Rain => (540, 360),
+                Scene::Waterfall => (540, 270),
+            }
         } else {
             (2160, 1080)
         };
