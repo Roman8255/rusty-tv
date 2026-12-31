@@ -12,6 +12,8 @@ The remote is a small web server on the computer running Rusty TV. A paired phon
 pairing as handing over the computer.
 
 - It is meant for a trusted home network (LAN) only.
+- A paired device can **see the screen**, not only control it: everything on it, including what other apps show. The
+  pictures cross the network unencrypted like the rest. Turn this off in Settings > Live view.
 - Traffic is plain HTTP, not encrypted. Anyone able to watch your network traffic can read the token, the PIN and what you type.
 - Pairing needs the token from the QR code, or the PIN when the address is typed by hand. A short PIN is not protection against a
   determined attacker on your network.

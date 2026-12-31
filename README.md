@@ -75,6 +75,9 @@ CI draws these again, from made-up demo data, after every change on `main` that 
   change the scene, OK turns the sound off and on, Back leaves.
 - **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.
 - **Search** apps and settings from the top bar; typing on the phone starts it right away.
+- **Live view in the remote:** the TV's screen on your phone or computer. Tap to click, hold for a right click, drag or use
+  the wheel to scroll; on a computer the remote is laid out side by side and your keyboard types on the TV. Linux (wlroots
+  Wayland or X11) and macOS with Screen Recording already allowed; not Windows yet. Off switch in Settings.
 - **Phone remote in the browser.** Scan the QR code: arrows, trackpad with scrolling, live keyboard.
 - **Make it yours.** Accent color, interface size, 12/24 h clock, remote port, your own wallpaper sent from the phone.
 - **Fast and light.** Native Rust with [egui](https://github.com/emilk/egui); it redraws only when something changes.

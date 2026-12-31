@@ -78,6 +78,39 @@
   #pinview { height:100%; max-width:360px; margin:0 auto; padding:24px; display:flex; flex-direction:column; justify-content:center; gap:16px; text-align:center }
   #pin { text-align:center; font-size:32px; letter-spacing:8px }
   p { color:var(--dim) }
+
+  /* ---------- the live picture of the TV ---------- */
+  #stage { display:none; flex:1; min-height:0; flex-direction:column; gap:8px }
+  #screenbox { position:relative; flex:1; min-height:0; background:#0a0a0b; border-radius:18px; overflow:hidden; touch-action:none;
+    display:flex; align-items:center; justify-content:center }
+  #screen { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; -webkit-user-drag:none; cursor:crosshair }
+  #livemsg { color:var(--dim); font-size:14px; text-align:center; padding:20px }
+  #ripple { position:absolute; width:34px; height:34px; margin:-17px; border-radius:50%; border:2px solid var(--accent); pointer-events:none; opacity:0 }
+  #ripple.go { animation:ripple .4s ease-out }
+  @keyframes ripple { from { opacity:1; transform:scale(.3) } to { opacity:0; transform:scale(1.5) } }
+  .hint { color:var(--dim); font-size:12px; text-align:center }
+  .wide { display:none }
+  #app[data-tab=live] #stage { display:flex }
+  #app[data-tab=live] main { display:none }
+  nav button { padding:0 2px; min-width:0 }
+  @media (max-width:430px) { nav { gap:2px } nav button { font-size:11.5px; padding:0 } }
+
+  /* ---------- a computer or a tablet on its side ---------- */
+  @media (min-width:900px) and (min-height:520px) {
+    body { background:radial-gradient(1200px 700px at 25% 0%, #1b1a20, #050506 70%) }
+    #app { max-width:1500px; display:grid; grid-template:auto minmax(0,1fr) auto / minmax(0,1fr) 400px; column-gap:24px; padding:8px 24px 20px }
+    header { grid-area:1/1/2/3 }
+    #app #stage { display:flex; grid-area:2/1/4/2 }
+    #app #screenbox { border:1px solid #2c2c2e; box-shadow:0 24px 70px #000c }
+    #app main, #app[data-tab=live] main { display:block; overflow-y:auto; grid-area:2/2; min-height:0; background:#111113cc; border:1px solid #2c2c2e; border-radius:22px; padding:16px }
+    nav { grid-area:3/2; margin:12px 0 0 }
+    nav [data-tab=live] { display:none }
+    button { transition:filter .12s, background-color .12s }
+    button:hover, .filebtn:hover { filter:brightness(1.25) }
+    .filebtn { cursor:pointer }
+    .wide { display:block }
+    .narrow { display:none }
+  }
 </style>
 </head>
 <body>
@@ -92,6 +125,15 @@
 
 <div id="app" hidden>
   <header><h1>Rusty TV</h1><span id="status">Connecting</span></header>
+  <div id="stage">
+    <div id="screenbox">
+      <img id="screen" alt="What is on the TV" draggable="false" hidden>
+      <div id="livemsg">Connecting to the screen…</div>
+      <div id="ripple"></div>
+    </div>
+    <p class="hint narrow">Tap: click &middot; Hold: right click &middot; Drag: scroll</p>
+    <p class="hint wide">Click and scroll right on the picture. Your keyboard types on the TV.</p>
+  </div>
   <main>
     <section id="remote">
       <div class="dpadwrap"><div class="dbox"><div class="dpad">
@@ -168,6 +210,7 @@
   </main>
   <nav>
     <button data-tab="remote" class="sel">Remote</button>
+    <button data-tab="live">Live</button>
     <button data-tab="trackpad">Trackpad</button>
     <button data-tab="keyboard">Keyboard</button>
     <button data-tab="wallpaper">Wallpaper</button>
@@ -214,6 +257,7 @@ function disconnect() {
   ws = null; ready = false;
   stopRepeat();
   setStatus(false);
+  unwatch();
 }
 
 function connect() {
@@ -228,7 +272,7 @@ function connect() {
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
     lastPong = Date.now();
-    if (m.t === "ok") { ready = true; retry = 500; setStatus(true); }
+    if (m.t === "ok") { ready = true; retry = 500; setStatus(true); watch(); }
     if (m.t === "denied") unpair();
   };
   sock.onclose = () => {
@@ -339,6 +383,8 @@ all("[data-tab]").forEach(tab => tab.addEventListener("click", () => {
   stopRepeat();
   all("[data-tab]").forEach(t => t.classList.toggle("sel", t === tab));
   all("main > section").forEach(s => s.hidden = s.id !== tab.dataset.tab);
+  $("app").dataset.tab = tab.dataset.tab;
+  watch();
   // Focusing inside the tap is what lets iOS raise the keyboard.
   if (tab.dataset.tab === "keyboard") $("type").focus(); else $("type").blur();
 }));
@@ -419,6 +465,148 @@ surface($("hstrip"), "h");
 for (const type of ["gesturestart", "dblclick", "contextmenu"])
   document.addEventListener(type, e => e.preventDefault());
 document.addEventListener("touchmove", e => { if (!e.target.closest("#more")) e.preventDefault(); }, { passive: false });
+
+// ---------- live view ----------
+const desktop = matchMedia("(min-width:900px) and (min-height:520px)");
+const screen_ = $("screen"), box = $("screenbox");
+let live = null, liveTimer = 0, frameUrl = "";
+
+const watching = () => ready && !document.hidden && (desktop.matches || $("app").dataset.tab === "live");
+
+function livemsg(text) {
+  $("livemsg").textContent = text;
+  if (text) screen_.hidden = true;
+}
+
+function unwatch() {
+  clearTimeout(liveTimer);
+  if (live) { live.onopen = live.onmessage = live.onclose = null; live.close(); }
+  live = null;
+}
+
+// Each picture is asked for when the one before has arrived, so none wait in line.
+function watch() {
+  if (!watching()) return unwatch();
+  if (live) return;
+  const sock = live = new WebSocket("ws://" + location.host + "/live");
+  sock.binaryType = "blob";
+  let final = "";
+  const next = wait => liveTimer = setTimeout(() => sock.readyState === 1 && sock.send("next"), wait);
+  sock.onopen = () => sock.send(JSON.stringify({ t: "auth", token: store.get() }));
+  sock.onmessage = e => {
+    if (typeof e.data !== "string") {
+      const old = frameUrl;
+      frameUrl = URL.createObjectURL(new Blob([e.data], { type: "image/jpeg" }));
+      screen_.onload = () => { if (old) URL.revokeObjectURL(old); };
+      screen_.src = frameUrl;
+      screen_.hidden = false;
+      $("livemsg").textContent = "";
+      return next(0);
+    }
+    const t = JSON.parse(e.data).t;
+    if (t === "ok") next(0);
+    else if (t === "same") next(250);
+    else if (t === "off") final = "Live view is turned off in the TV's settings.";
+    else if (t === "none") final = "This TV cannot show its screen here.";
+    else if (t === "busy") final = "Too many devices are watching.";
+  };
+  sock.onclose = () => {
+    if (live !== sock) return;
+    live = null;
+    livemsg(final || "Connecting to the screen…");
+    liveTimer = setTimeout(watch, final ? 5000 : 1500);
+  };
+}
+// The live picture is always there on a wide screen, so its tab is not.
+desktop.addEventListener("change", () => {
+  if (desktop.matches && $("app").dataset.tab === "live") document.querySelector("[data-tab=remote]").click();
+  watch();
+});
+document.addEventListener("visibilitychange", watch);
+
+/** Where on the TV the point is, from 0 to 1, or null beside the picture. */
+function place(e) {
+  if (screen_.hidden || !screen_.naturalWidth) return null;
+  const r = screen_.getBoundingClientRect();
+  const scale = Math.min(r.width / screen_.naturalWidth, r.height / screen_.naturalHeight);
+  const w = screen_.naturalWidth * scale, h = screen_.naturalHeight * scale;
+  const x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  const round = v => Math.round(v * 10000) / 10000;
+  return { x: round(x), y: round(y) };
+}
+
+function tap(at, button, e) {
+  send({ t: "tap", ...at, b: button });
+  buzz();
+  const r = box.getBoundingClientRect(), ripple = $("ripple");
+  ripple.style.left = e.clientX - r.left + "px";
+  ripple.style.top = e.clientY - r.top + "px";
+  ripple.classList.remove("go");
+  void ripple.offsetWidth;
+  ripple.classList.add("go");
+}
+
+// A finger taps, holds or drags; a mouse moves the TV's pointer along with it.
+let touch = null, moved = 0, lastMove = 0;
+
+box.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  document.activeElement.blur();
+  const at = place(e);
+  if (!at) return;
+  if (e.pointerType === "mouse") return tap(at, e.button === 2 ? "right" : "left", e);
+  if (touch) return;
+  try { box.setPointerCapture(e.pointerId); } catch {}
+  touch = { id: e.pointerId, at, x: e.clientX, y: e.clientY, dragging: false, held: false };
+  touch.timer = setTimeout(() => { touch.held = true; tap(at, "right", e); }, 500);
+});
+box.addEventListener("pointermove", e => {
+  if (e.pointerType === "mouse") {
+    const at = place(e);
+    if (at && e.timeStamp - lastMove > 60) { lastMove = e.timeStamp; send({ t: "tap", ...at }); }
+    return;
+  }
+  if (!touch || e.pointerId !== touch.id) return;
+  const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
+  if (!touch.dragging && Math.hypot(dx, dy) < 10) return;
+  if (!touch.dragging) {
+    touch.dragging = true;
+    clearTimeout(touch.timer);
+    send({ t: "tap", ...touch.at }); // what is under the finger scrolls
+  }
+  touch.x = e.clientX; touch.y = e.clientY;
+  queue("s", dx, dy);
+});
+for (const type of ["pointerup", "pointercancel"])
+  box.addEventListener(type, e => {
+    if (!touch || e.pointerId !== touch.id) return;
+    clearTimeout(touch.timer);
+    if (type === "pointerup" && !touch.dragging && !touch.held) tap(touch.at, "left", e);
+    touch = null;
+    flush();
+  });
+box.addEventListener("wheel", e => {
+  e.preventDefault();
+  const at = place(e);
+  if (!at) return;
+  if (e.timeStamp - moved > 250) send({ t: "tap", ...at });
+  moved = e.timeStamp;
+  const unit = e.deltaMode === 1 ? 30 : 1;
+  queue("s", -e.deltaX * unit, -e.deltaY * unit);
+}, { passive: false });
+
+// ---------- a real keyboard ----------
+const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "enter",
+  Escape: "back", Backspace: "backspace", Tab: "tab", " ": "space", Home: "home" };
+addEventListener("keydown", e => {
+  if (!desktop.matches || !ready || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest("input, textarea")) return;
+  if (KEYS[e.key]) send({ t: "key", k: KEYS[e.key] });
+  else if (e.key.length === 1) send({ t: "text", s: e.key });
+  else return;
+  e.preventDefault();
+});
 
 // ---------- more ----------
 function moremsg(text, kind) {
