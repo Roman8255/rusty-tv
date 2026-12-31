@@ -437,6 +437,10 @@ fn web_window(browser: PathBuf, id: &str, url: &str) -> Command {
         .arg("--no-default-browser-check")
         .arg("--start-fullscreen")
         .arg(format!("--app={url}"));
+    // Thin scrollbars that fade away, as on a Mac, which has them by itself.
+    if cfg!(target_os = "linux") {
+        command.arg("--enable-features=OverlayScrollbar");
+    }
     command
 }
 
