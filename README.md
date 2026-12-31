@@ -71,6 +71,8 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 
 ## What it does
 
+- **Your own footage** for those three: put `fire.mp4`, `rain.mp4` or `waterfall.mp4` into the `scenes` folder of Rusty TV's
+  data directory and install `mpv`; the video then loops full screen with the app's sound.
 - **Fireplace, Rain and Waterfall**: three scenes drawn and synthesized by the app itself, no files or network. Left and right
   change the scene, OK turns the sound off and on, Back leaves.
 - **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.

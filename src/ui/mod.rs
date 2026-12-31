@@ -5,6 +5,7 @@
 mod ambient;
 mod draw;
 mod eq;
+mod film;
 mod focus;
 mod games;
 mod gpu;
@@ -1056,6 +1057,8 @@ impl App {
                         self.handle_key(ctx, key);
                     }
                 }
+                // A scene's video has the focus, but its keys are ours.
+                Remote::Key(key) if self.ambient.film.is_some() => self.handle_key(ctx, key),
                 Remote::Key(_) | Remote::Text(_) if !self.hub_focused => self.inject(ctx, &event),
                 Remote::Key(key) => {
                     self.mouse_at = None;

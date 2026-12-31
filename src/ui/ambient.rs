@@ -1,4 +1,6 @@
-//! A fireplace, rain on a window and a waterfall, drawn and heard without any files.
+//! A fireplace, rain on a window and a waterfall. Drawn and heard without any files,
+//! or shown from a video where there is one.
+use super::film::Film;
 use super::{draw, gpu, App, Layout, Overlay};
 use crate::ambient::{Scene, Sound};
 use eframe::egui::{pos2, Align2, Context, Painter};
@@ -17,6 +19,8 @@ pub struct Ambient {
     /// No audio device: not worth trying at every frame.
     silent: bool,
     gpu: Arc<gpu::Gpu>,
+    /// The video playing over this window, if the scene has one.
+    pub(super) film: Option<Film>,
     /// When the scene last changed.
     since: f64,
 }
@@ -66,14 +70,36 @@ impl App {
                 self.toast = Some(("This screen cannot draw that scene.".to_string(), now + 5.0));
             }
         }
-        match self.overlay {
-            Some(Overlay::Ambient(scene)) if self.hub_focused => {
-                if self.ambient.sound.is_none() {
-                    self.play_ambient(scene);
-                }
-                ctx.request_repaint_after(FRAME);
+        let Some(Overlay::Ambient(scene)) = self.overlay else {
+            self.ambient.sound = None;
+            self.ambient.film = None;
+            return;
+        };
+        if self.ambient.film.as_mut().is_some_and(Film::ended) {
+            self.ambient.film = None;
+            self.ambient.sound = None;
+            return self.bring_home(ctx);
+        }
+        // A change of scene replaces the video, though its window has the focus.
+        let other = self.ambient.film.as_ref().is_some_and(|f| f.scene != scene);
+        let fresh = self.ambient.film.is_none() && self.hub_focused;
+        if (other || fresh) && self.screenshot.is_none() {
+            self.ambient.film = None;
+            // Only at the start and at a change: a missing video is not looked for
+            // at every frame.
+            if other || ctx.input(|i| i.time) - self.ambient.since < 0.5 {
+                self.ambient.film = Film::play(scene);
             }
-            _ => self.ambient.sound = None,
+        }
+        let playing = self.ambient.film.is_some();
+        if playing || self.hub_focused {
+            if self.ambient.sound.is_none() {
+                self.play_ambient(scene);
+            }
+            // Under a video there is nothing to draw, only its end to notice.
+            ctx.request_repaint_after(if playing { FRAME * 10 } else { FRAME });
+        } else {
+            self.ambient.sound = None;
         }
     }
 
@@ -89,6 +115,9 @@ impl App {
                 0.0
             };
         let screen = l.screen;
+        if self.ambient.film.is_some() {
+            return draw::fill(p, screen, 0.0, eframe::egui::Color32::BLACK);
+        }
         // A Raspberry Pi works on fewer pixels and lets the screen stretch them.
         // Rain has nearly everything moving, so its moving parts are the picture.
         let (size, detail) = if cfg!(target_os = "linux") && cfg!(not(target_arch = "x86_64")) {
