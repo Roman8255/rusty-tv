@@ -180,8 +180,8 @@ impl Layout {
         }
     }
 
-    /// Starts the rows lower, so that of the last one (Settings) only its title
-    /// shows until the user scrolls down to it.
+    /// Starts the rows lower, so that of the `rows`-th one only its title shows
+    /// until the user scrolls down to it.
     fn push_down(&mut self, rows: usize) {
         let title = self.top + rows.saturating_sub(1) as f32 * self.row + 16.0 * self.s;
         self.lead = (self.screen.height() - 22.0 * self.s - title).max(0.0);
@@ -1925,7 +1925,8 @@ impl App {
         } else {
             &[RECENT, APPS, GAMES, SETTINGS]
         };
-        layout.push_down(rows.len());
+        // The apps fill the first view; the games and settings come by scrolling.
+        layout.push_down(rows.len() - 1);
         self.focus.clamp(self.lens());
         self.scroll(&ctx, &layout, rows);
         self.pointer(&ctx, &layout, rows);
