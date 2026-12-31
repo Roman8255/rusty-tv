@@ -5,7 +5,7 @@ xset s off -dpms
 export WINIT_X11_SCALE_FACTOR=1
 # No desktop handles the volume keys here, so Rusty TV does.
 export RUSTY_TV_KIOSK=1
-openbox &
+openbox --config-file /usr/local/share/rusty-tv/openbox.xml &
 # Screen mirroring from iPhone, iPad and Mac (AirPlay).
 # $$ becomes Rusty TV at the exec below, so the receiver stops when the session ends.
 (while kill -0 $$ 2>/dev/null; do
