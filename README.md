@@ -75,7 +75,7 @@ CI draws these again, from made-up demo data, after every change on `main` that 
   data directory and install `mpv`; the video then loops full screen with the app's sound.
 - **Fireplace, Rain and Waterfall**: three scenes drawn and synthesized by the app itself, no files or network. Left and right
   change the scene, OK turns the sound off and on, Back leaves.
-- **All settings in one window**, sorted into sections: the first card in the Settings row.
+- **All settings in one window**, sorted into sections and searchable by typing: the first card in the Settings row.
 - **TV or desktop version:** YouTube opens its interface for televisions; switch it in Settings, under Apps.
 - **TV services as apps:** Slovak and international ones open in their own window. They need your own account, and
   protected video needs a browser with Widevine.

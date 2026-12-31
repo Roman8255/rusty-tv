@@ -257,6 +257,8 @@ pub struct App {
     listed: Vec<usize>,
     /// The settings window to reopen when what it opened is closed.
     settings_back: Option<Overlay>,
+    /// What has been typed into the settings window.
+    settings_query: String,
     menu: Menu,
     sync: Option<sync::Calibration>,
     controllers: remotes::Controllers,
@@ -390,6 +392,7 @@ impl App {
             listed: Vec::new(),
             menu: Menu::default(),
             settings_back: None,
+            settings_query: String::new(),
             sync: None,
             controllers: Default::default(),
             guard: Default::default(),
@@ -994,6 +997,13 @@ impl App {
                 _ => {}
             }
         }
+        if let Some(Overlay::Settings { .. }) = self.overlay {
+            match key {
+                Key::Backspace => return self.settings_erase(),
+                Key::Space => return self.settings_type(" "),
+                _ => {}
+            }
+        }
         if self.overlay == Some(Overlay::Switcher) {
             match key {
                 Key::Back => return self.switcher_back(),
@@ -1116,6 +1126,7 @@ impl App {
                         entry.type_text(&text);
                         self.overlay = Some(Overlay::Pin(entry));
                     }
+                    Some(Overlay::Settings { .. }) => self.settings_type(&text),
                     None => self.open_search(&text),
                     Some(_) => {}
                 },
@@ -1173,7 +1184,8 @@ impl App {
     fn keyboard(&mut self, ctx: &Context) {
         use egui::Key as K;
         let searching = self.overlay == Some(Overlay::Search);
-        if searching || matches!(self.overlay, Some(Overlay::Pin(_))) {
+        let settings = matches!(self.overlay, Some(Overlay::Settings { .. }));
+        if searching || settings || matches!(self.overlay, Some(Overlay::Pin(_))) {
             let typed: String = ctx.input(|i| {
                 i.events
                     .iter()
@@ -1187,7 +1199,11 @@ impl App {
                 entry.type_text(&typed);
                 self.overlay = Some(Overlay::Pin(entry));
             } else if !typed.is_empty() {
-                self.search_type(&typed);
+                if settings {
+                    self.settings_type(&typed);
+                } else {
+                    self.search_type(&typed);
+                }
             }
         }
         let pressed: Vec<(K, bool)> = ctx.input(|i| {
@@ -1240,6 +1256,20 @@ impl App {
                 continue;
             }
             // Letters and Space are text here, not shortcuts.
+            if let Some(Overlay::Settings { .. }) = self.overlay {
+                match key {
+                    K::ArrowUp => self.step(ctx, Dir::Up),
+                    K::ArrowDown => self.step(ctx, Dir::Down),
+                    K::ArrowLeft => self.step(ctx, Dir::Left),
+                    K::ArrowRight => self.step(ctx, Dir::Right),
+                    K::Enter if !repeat => self.activate(ctx),
+                    K::Backspace => self.settings_erase(),
+                    K::Escape => self.settings_leave(),
+                    K::F11 if !repeat => self.toggle_fullscreen(ctx),
+                    _ => {}
+                }
+                continue;
+            }
             if searching {
                 match key {
                     K::ArrowUp => self.search_move(false),

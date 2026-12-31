@@ -1,5 +1,6 @@
 //! All settings in one window, sorted into sections, as on a computer.
 use super::draw::{self, white, TEXT};
+use super::search::matches;
 use super::{App, Layout, Overlay, Tile, TILES};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect};
 
@@ -54,7 +55,49 @@ impl App {
             .collect()
     }
 
+    /// What the right side lists: the section, or every setting that matches
+    /// what was typed.
+    fn rows(&self, pane: usize) -> Vec<usize> {
+        let query = &self.settings_query;
+        if query.is_empty() {
+            return self.pane(pane);
+        }
+        (0..PANES.len())
+            .flat_map(|at| {
+                self.pane(at).into_iter().filter(move |&i| {
+                    let text = format!("{} {}", PANES[at].0, self.setting_label(i));
+                    matches(&text, query)
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn settings_type(&mut self, text: &str) {
+        let typed = text.chars().filter(|c| !c.is_control());
+        self.settings_query.extend(typed.take(40));
+        self.select_first();
+    }
+
+    /// Deletes a character; with nothing typed it goes back.
+    pub(super) fn settings_erase(&mut self) {
+        if self.settings_query.pop().is_none() {
+            return self.settings_leave();
+        }
+        self.select_first();
+    }
+
+    fn select_first(&mut self) {
+        if let Some(Overlay::Settings { pane, .. }) = self.overlay {
+            self.overlay = Some(Overlay::Settings {
+                pane,
+                row: 0,
+                inside: !self.settings_query.is_empty(),
+            });
+        }
+    }
+
     pub(super) fn open_settings(&mut self) {
+        self.settings_query.clear();
         self.overlay = Some(Overlay::Settings {
             pane: 0,
             row: 0,
@@ -75,8 +118,9 @@ impl App {
         self.overlay = Some(if inside {
             Overlay::Settings {
                 pane,
-                row: step(row, self.pane(pane).len()),
-                inside: dx >= 0,
+                row: step(row, self.rows(pane).len()),
+                // There are no sections to go to among search results.
+                inside: dx >= 0 || !self.settings_query.is_empty(),
             }
         } else {
             Overlay::Settings {
@@ -94,7 +138,7 @@ impl App {
         if !inside {
             return self.settings_move(1, 0);
         }
-        let Some(&tile) = self.pane(pane).get(row) else {
+        let Some(&tile) = self.rows(pane).get(row) else {
             return;
         };
         // Whatever the setting opens, closing it comes back here.
@@ -105,6 +149,11 @@ impl App {
 
     /// Back from a list to the sections, and from the sections out.
     pub(super) fn settings_leave(&mut self) {
+        if matches!(self.overlay, Some(Overlay::Settings { .. })) && !self.settings_query.is_empty()
+        {
+            self.settings_query.clear();
+            return self.select_first();
+        }
         match self.overlay {
             Some(Overlay::Settings {
                 pane, inside: true, ..
@@ -145,14 +194,21 @@ impl App {
         if let Some(at) = (0..PANES.len()).find(|&i| side_rect(l, i).contains(pos)) {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             if clicked {
+                self.settings_query.clear();
                 self.overlay = Some(Overlay::Settings {
                     pane: at,
                     row: 0,
                     inside: false,
                 });
             }
-        } else if let Some(row) = (0..self.pane(pane).len()).find(|&i| row_rect(l, i).contains(pos))
-        {
+        } else if let Some(slot) = (0..ROWS).find(|&i| row_rect(l, i).contains(pos)) {
+            let Some(Overlay::Settings { row, .. }) = self.overlay else {
+                return;
+            };
+            let row = slot + first_shown(row);
+            if row >= self.rows(pane).len() {
+                return;
+            }
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             self.overlay = Some(Overlay::Settings {
                 pane,
@@ -194,9 +250,27 @@ impl App {
             TEXT,
             200.0 * s,
         );
+        let field = Rect::from_min_size(window.min + vec2(20.0, 72.0) * s, vec2(230.0, 40.0) * s);
+        draw::fill(p, field, 10.0 * s, white(18));
+        let typing = !self.settings_query.is_empty();
+        if typing {
+            draw::outline(p, field, 10.0 * s, 1.5 * s, self.accent());
+        }
+        text(
+            field.left_center() + vec2(16.0 * s, 0.0),
+            Align2::LEFT_CENTER,
+            if typing {
+                &self.settings_query
+            } else {
+                "Type to search"
+            },
+            17.0,
+            if typing { TEXT } else { white(120) },
+            field.width() - 24.0 * s,
+        );
         for (i, (name, _)) in PANES.iter().enumerate() {
             let rect = side_rect(l, i);
-            if i == pane {
+            if i == pane && self.settings_query.is_empty() {
                 draw::fill(p, rect, 10.0 * s, white(30));
                 if !inside {
                     draw::outline(p, rect, 10.0 * s, 2.0 * s, self.accent());
@@ -214,13 +288,26 @@ impl App {
         text(
             pos2(window.left() + 280.0 * s, window.top() + 42.0 * s),
             Align2::LEFT_CENTER,
-            PANES[pane].0,
+            if !typing {
+                PANES[pane].0
+            } else if self.rows(pane).is_empty() {
+                "Nothing found"
+            } else {
+                "Results"
+            },
             24.0,
             TEXT,
             400.0 * s,
         );
-        for (i, tile) in self.pane(pane).into_iter().enumerate() {
-            let rect = row_rect(l, i);
+        let first = first_shown(row);
+        let shown = self
+            .rows(pane)
+            .into_iter()
+            .enumerate()
+            .skip(first)
+            .take(ROWS);
+        for (i, tile) in shown {
+            let rect = row_rect(l, i - first);
             draw::fill(
                 p,
                 rect,
@@ -251,12 +338,20 @@ impl App {
     }
 }
 
+/// Settings that fit in the window at once.
+const ROWS: usize = 10;
+
+/// The list scrolls just enough to keep the selection in it.
+fn first_shown(row: usize) -> usize {
+    row.saturating_sub(ROWS - 1)
+}
+
 fn panel(l: &Layout) -> Rect {
     Rect::from_center_size(l.screen.center(), vec2(960.0, 580.0) * l.s)
 }
 
 fn side_rect(l: &Layout, i: usize) -> Rect {
-    let min = panel(l).min + vec2(20.0, 78.0 + i as f32 * 46.0) * l.s;
+    let min = panel(l).min + vec2(20.0, 126.0 + i as f32 * 46.0) * l.s;
     Rect::from_min_size(min, vec2(230.0, 40.0) * l.s)
 }
 

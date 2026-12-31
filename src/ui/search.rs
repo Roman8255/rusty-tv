@@ -20,7 +20,7 @@ pub struct Search {
 }
 
 /// Every word of the query must appear somewhere in the name.
-fn matches(name: &str, query: &str) -> bool {
+pub(super) fn matches(name: &str, query: &str) -> bool {
     let name = name.to_lowercase();
     query
         .to_lowercase()
