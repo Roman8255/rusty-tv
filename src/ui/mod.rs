@@ -4,6 +4,7 @@
 //! focus never competes with the TV-style selection.
 mod draw;
 mod focus;
+mod games;
 mod inbox;
 mod kids;
 mod library;
@@ -27,7 +28,7 @@ use draw::{black, white, Icon, Qr, ACCENTS, TEXT};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, ColorImage, Context, Rect, TextureHandle, ViewportCommand,
 };
-use focus::{Dir, Focus, APPS, RECENT, ROWS, SETTINGS, TOP};
+use focus::{Dir, Focus, APPS, GAMES, RECENT, ROWS, SETTINGS, TOP};
 use menu::Menu;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -346,7 +347,7 @@ impl App {
             waking: false,
             last_input: 0.0,
             scan: Some(scan),
-            focus: Focus::new([1, 0, 1, TILES.len()]),
+            focus: Focus::new([1, 0, 1, 1, TILES.len()]),
             overlay,
             follow: true,
             scroll_y: Glide::default(),
@@ -410,7 +411,13 @@ impl App {
             self.recent.len().max(1)
         };
         // The top bar holds the search and the address buttons.
-        [2, recent, self.listed.len(), self.tiles().len()]
+        [
+            2,
+            recent,
+            self.listed.len(),
+            self.games().len(),
+            self.tiles().len(),
+        ]
     }
 
     /// The first real app: the placeholder is not where anyone wants to start.
@@ -586,6 +593,7 @@ impl App {
                     self.launch(ctx, index);
                 }
             }
+            GAMES => self.open_game(ctx, col),
             SETTINGS => {
                 if let Some(&tile) = self.tiles().get(col) {
                     self.open_tile(ctx, TILES[tile].0);
@@ -1562,7 +1570,9 @@ impl App {
         if grow > 0.0 {
             draw::shadow(p, rect, corner, 28.0 * s, (105.0 * grow) as u8);
         }
-        let label = if row == SETTINGS {
+        let label = if row == GAMES {
+            self.paint_game(p, l, rect, col, grow)
+        } else if row == SETTINGS {
             let tile = self.tiles()[col];
             let icon = TILES[tile].2;
             let lift = (36.0 * grow) as u8;
@@ -1679,6 +1689,7 @@ impl App {
             let title = match row {
                 RECENT => "Recent",
                 APPS => "All apps",
+                GAMES => "Games",
                 _ => "Settings",
             };
             draw::text(
@@ -1910,9 +1921,9 @@ impl App {
         self.keyboard(&ctx);
 
         let rows: &[usize] = if self.config.hide_recent {
-            &[APPS, SETTINGS]
+            &[APPS, GAMES, SETTINGS]
         } else {
-            &[RECENT, APPS, SETTINGS]
+            &[RECENT, APPS, GAMES, SETTINGS]
         };
         layout.push_down(rows.len());
         self.focus.clamp(self.lens());

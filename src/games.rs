@@ -7,11 +7,16 @@ use serde_json::{json, Value};
 use std::sync::mpsc::SyncSender;
 
 pub const MAX_PLAYERS: usize = 12;
+
+pub fn lock(room: &std::sync::Mutex<Room>) -> std::sync::MutexGuard<'_, Room> {
+    room.lock().unwrap_or_else(|e| e.into_inner())
+}
 const MAX_NAME: usize = 14;
 
 /// Text waiting to be written to one socket.
 pub type Outbox = SyncSender<String>;
 
+#[derive(Debug)]
 struct Player {
     no: u32,
     /// Lets the same phone take its seat again.
@@ -20,8 +25,10 @@ struct Player {
     link: Option<(u64, Outbox)>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Room {
+    /// A game picked on the home screen before the board was open.
+    wanted: Option<&'static str>,
     board: Option<(u64, Outbox)>,
     players: Vec<Player>,
     last_no: u32,
@@ -29,6 +36,16 @@ pub struct Room {
 }
 
 impl Room {
+    /// Tells the board which game was chosen, now or when it opens.
+    pub fn pick(&mut self, game: &'static str) {
+        self.wanted = self.board.is_none().then_some(game);
+        self.tell_board(json!({ "t": "pick", "game": game }));
+    }
+
+    pub fn take_wanted(&mut self) -> Option<&'static str> {
+        self.wanted.take()
+    }
+
     pub fn link(&mut self) -> u64 {
         self.last_link += 1;
         self.last_link

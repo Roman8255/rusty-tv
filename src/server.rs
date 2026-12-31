@@ -102,6 +102,7 @@ fn start_with(
         pair_url: format!("http://{ip}:{port}/#{token}"),
         pin: pin.clone(),
         games_url: String::new(),
+        room: Arc::default(),
     };
     let room_code = random_pin()?;
     let board_key = random_token()?;
@@ -122,7 +123,7 @@ fn start_with(
         ip: ip.to_string(),
         room_code,
         board_key,
-        room: Mutex::default(),
+        room: info.room.clone(),
         room_gate: Mutex::default(),
         timeouts,
         stop: stop.clone(),
@@ -337,7 +338,7 @@ struct Shared {
     room_code: String,
     /// Proves that a socket is the board Rusty TV opened itself.
     board_key: String,
-    room: Mutex<crate::games::Room>,
+    room: Arc<Mutex<crate::games::Room>>,
     room_gate: Mutex<PinGate>,
 }
 
@@ -1136,7 +1137,8 @@ fn game_socket(mut conn: Timed, req: Request, shared: &Shared) {
                     shared.ip, shared.port, shared.room_code
                 );
                 let welcome = json!({ "t": "room", "url": url, "code": shared.room_code,
-                    "qr": qr_rows(&url), "players": players });
+                    "qr": qr_rows(&url), "players": players,
+                    "pick": room.take_wanted() });
                 let _ = out.try_send(welcome.to_string());
                 link
             };

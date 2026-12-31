@@ -112,6 +112,8 @@ pub struct ServerInfo {
     pub pin: String,
     /// The games board, for a browser on this computer only.
     pub games_url: String,
+    /// Lets the home screen choose a game on the board.
+    pub room: std::sync::Arc<std::sync::Mutex<crate::games::Room>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

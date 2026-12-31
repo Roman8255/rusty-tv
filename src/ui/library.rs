@@ -7,7 +7,8 @@ use eframe::egui::{Context, ViewportCommand};
 
 /// Positions in `apps` of what is shown: favourites first, in their own order.
 fn arrange(apps: &[AppEntry], favorites: &[String], hidden: &[String]) -> Vec<usize> {
-    let shown = |i: &usize| !hidden.contains(&apps[*i].id);
+    // The party games have a row of their own.
+    let shown = |i: &usize| !hidden.contains(&apps[*i].id) && apps[*i].id != apps::GAMES;
     let first = favorites
         .iter()
         .filter_map(|id| apps.iter().position(|a| &a.id == id))
@@ -183,6 +184,6 @@ mod tests {
         let ids = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         let order = arrange(&apps, &ids(&["web:voyo", "gone"]), &ids(&["web:spotify"]));
         let names: Vec<&str> = order.iter().map(|&i| apps[i].name.as_str()).collect();
-        assert_eq!(names, ["Voyo", "Hry", "YouTube", "Netflix"]);
+        assert_eq!(names, ["Voyo", "YouTube", "Netflix"]);
     }
 }

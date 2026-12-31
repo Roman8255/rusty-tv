@@ -1,11 +1,12 @@
 //! Which tile is selected, as pure logic.
 
 /// Rows from top to bottom. A row without items is skipped.
-pub const ROWS: usize = 4;
+pub const ROWS: usize = 5;
 pub const TOP: usize = 0;
 pub const RECENT: usize = 1;
 pub const APPS: usize = 2;
-pub const SETTINGS: usize = 3;
+pub const GAMES: usize = 3;
+pub const SETTINGS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
@@ -77,7 +78,7 @@ mod tests {
 
     #[test]
     fn empty_recent_row_is_skipped() {
-        let lens = [1, 0, 10, 4];
+        let lens = [1, 0, 10, 0, 4];
         let mut f = Focus::new(lens);
         assert_eq!(f.row, APPS);
         f.step(Dir::Up, lens);
@@ -88,7 +89,7 @@ mod tests {
 
     #[test]
     fn columns_are_clamped_and_remembered() {
-        let lens = [1, 2, 10, 4];
+        let lens = [1, 2, 10, 0, 4];
         let mut f = Focus::new(lens);
         f.set(APPS, 7);
         f.step(Dir::Down, lens);
@@ -104,7 +105,7 @@ mod tests {
 
     #[test]
     fn edges_do_not_wrap() {
-        let lens = [1, 0, 3, 4];
+        let lens = [1, 0, 3, 0, 4];
         let mut f = Focus::new(lens);
         f.step(Dir::Left, lens);
         assert_eq!(f.col(), 0);

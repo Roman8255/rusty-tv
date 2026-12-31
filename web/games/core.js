@@ -175,6 +175,16 @@ function lobby() {
   });
 }
 
+// A game chosen on the home screen of the TV.
+function choose(id) {
+  const i = GAMES.findIndex(g => g.id === id);
+  if (i < 0 || (current && current.index === i && !current.over)) return;
+  quit();
+  chosen = i;
+  if (seated().length >= GAMES[i].min) start(i);
+  redraw();
+}
+
 // The TV remote: arrows choose, Enter starts, Back (Escape) leaves a game.
 addEventListener("keydown", e => {
   if (current) { if (e.key === "Escape") quit(); else if (current.over && e.key === "Enter") { const i = current.index; quit(); start(i); } return; }
@@ -213,7 +223,9 @@ function connect() {
       room = m;
       for (const p of m.players) person(p.p, p.name, p.online);
       if (!current) lobbyUi();
+      if (m.pick) choose(m.pick);
     }
+    if (m.t === "pick") choose(m.game);
     if (m.t === "join") {
       const p = person(m.p, m.name, true);
       if (!current) lobbyUi();
