@@ -120,6 +120,7 @@ const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[
         [222, 100, 0],
     ),
     ("magio", "Magio GO", "https://www.magiogo.sk", [206, 0, 110]),
+    ("jojplay", "JOJ Play", "https://play.joj.sk", [196, 30, 44]),
 ];
 
 /// The tile colour of one of `SERVICES`.
