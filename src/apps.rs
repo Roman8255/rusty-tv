@@ -103,10 +103,17 @@ pub fn web(name: &str, url: &str) -> AppEntry {
 /// The party games; its address comes from the running server.
 pub const GAMES: &str = "web:games";
 
+/// YouTube made for a sofa: large tiles, driven with arrows, OK and Back.
+const YOUTUBE_TV: &str = "https://www.youtube.com/tv";
+/// The page sends ordinary computers back to the desktop site, so it is told
+/// that a television is asking.
+const TV_BROWSER: &str = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.5) AppleWebKit/537.36 \
+                          (KHTML, like Gecko) Version/5.5 TV Safari/537.36";
+
 pub fn builtin() -> Vec<AppEntry> {
     [
         ("games", "Hry", "games:"),
-        ("youtube", "YouTube", "https://www.youtube.com"),
+        ("youtube", "YouTube", YOUTUBE_TV),
         ("spotify", "Spotify", "https://open.spotify.com"),
         ("voyo", "Voyo", "https://voyo.markiza.sk"),
         ("netflix", "Netflix", "https://www.netflix.com"),
@@ -454,6 +461,9 @@ fn web_window(browser: PathBuf, id: &str, url: &str) -> Command {
         .arg("--no-default-browser-check")
         .arg("--start-fullscreen")
         .arg(format!("--app={url}"));
+    if url == YOUTUBE_TV {
+        command.arg(format!("--user-agent={TV_BROWSER}"));
+    }
     // Thin scrollbars that fade away, as on a Mac, which has them by itself.
     if cfg!(target_os = "linux") {
         command.arg("--enable-features=OverlayScrollbar");
@@ -516,6 +526,7 @@ mod tests {
     fn names_windows_as_chromium_does() {
         let name = |url| window_name(url).unwrap();
         assert_eq!(name("https://www.youtube.com"), "chrome-www.youtube.com__-");
+        assert_eq!(name(YOUTUBE_TV), "chrome-www.youtube.com__tv-");
         assert_eq!(name("http://127.0.0.1:6767/tv#1"), "chrome-127.0.0.1__tv-");
         assert_eq!(name("https://a.sk/x/y?q=1"), "chrome-a.sk__x_y-");
         assert_eq!(window_name("nothing"), None);
