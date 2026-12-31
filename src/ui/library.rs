@@ -193,6 +193,7 @@ mod tests {
                 "Netflix",
                 "Orange TV",
                 "Magio GO",
+                "JOJ Play",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
