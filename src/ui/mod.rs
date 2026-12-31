@@ -7,6 +7,7 @@ mod draw;
 mod eq;
 mod focus;
 mod games;
+mod gpu;
 mod inbox;
 mod kids;
 mod library;
@@ -1424,9 +1425,7 @@ impl App {
         };
         let t = self.popup.now;
         if let Overlay::Ambient(scene) = overlay {
-            let mut p = p.clone();
-            p.multiply_opacity(t);
-            return self.paint_ambient(&p, l, scene);
+            return self.paint_ambient(p, l, scene, t);
         }
         draw::fill(p, l.screen, 0.0, black((170.0 * t) as u8));
         let mut p = p.clone();

@@ -1,0 +1,322 @@
+//! Draws the scenes with shaders: what never changes once, what moves at a lower resolution,
+//! and a last pass that puts the two on the screen.
+use crate::ambient::Scene;
+use eframe::egui::{self, Rect};
+use eframe::egui_glow::{self, glow, ShaderVersion};
+use glow::HasContext;
+use std::sync::{Arc, Mutex};
+
+const COMMON: &str = include_str!("shaders/common.glsl");
+const SCENES: [&str; 3] = [
+    include_str!("shaders/fire.glsl"),
+    include_str!("shaders/rain.glsl"),
+    include_str!("shaders/water.glsl"),
+];
+const VERTEX: &str = "ATTRIBUTE vec2 a_pos;
+VARYING vec2 v_uv;
+void main() {
+    v_uv = a_pos * 0.5 + 0.5;
+    gl_Position = vec4(a_pos, 0.0, 1.0);
+}";
+const MAIN: &str = "
+void main() {
+    vec2 p = vec2((v_uv.x - 0.5) * u_aspect, v_uv.y);
+#if PASS == 0
+    OUT = still(p);
+#elif PASS == 1
+    OUT = moving(p);
+#else
+    vec3 c = combine(p, TEXTURE(u_still, v_uv).rgb, TEXTURE(u_moving, v_uv));
+    // A grain of noise keeps dark gradients from banding.
+    c += (TEXTURE(u_noise, gl_FragCoord.xy / 256.0).g - 0.5) / 160.0;
+    OUT = vec4(c * u_fade, u_fade);
+#endif
+}";
+
+/// Built on first use, on the thread that draws.
+#[derive(Default)]
+pub struct Gpu(Mutex<Option<Result<State, String>>>);
+
+struct Program {
+    id: glow::Program,
+    time: Option<glow::UniformLocation>,
+    aspect: Option<glow::UniformLocation>,
+    fade: Option<glow::UniformLocation>,
+}
+
+#[derive(Clone, Copy)]
+struct Target {
+    texture: glow::Texture,
+    size: [i32; 2],
+}
+
+struct State {
+    version: ShaderVersion,
+    quad: glow::Buffer,
+    array: Option<glow::VertexArray>,
+    frame: glow::Framebuffer,
+    noise: glow::Texture,
+    still: Target,
+    moving: Target,
+    programs: [Option<[Program; 3]>; 3],
+    /// The scene and size the still picture was painted for.
+    painted: Option<(usize, [i32; 2])>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Shot {
+    pub scene: Scene,
+    pub time: f32,
+    pub fade: f32,
+    /// Height the moving parts are drawn at; less is cheaper and softer.
+    pub detail: i32,
+}
+
+/// The shape that paints one frame over `rect`.
+pub fn paint(gpu: Arc<Gpu>, rect: Rect, shot: Shot) -> egui::Shape {
+    let call = egui_glow::CallbackFn::new(move |info, painter| {
+        let mut state = gpu.0.lock().unwrap_or_else(|e| e.into_inner());
+        let gl = painter.gl();
+        // SAFETY: called by egui on its GL thread with its context current; everything
+        // bound here is put back or set again by egui afterwards.
+        let state = state.get_or_insert_with(|| unsafe {
+            State::new(gl).inspect_err(|error| eprintln!("Scenes cannot be drawn: {error}"))
+        });
+        if let Ok(state) = state {
+            let area = info.viewport_in_pixels();
+            let screen = painter.intermediate_fbo();
+            let view = [
+                area.left_px,
+                area.from_bottom_px,
+                area.width_px,
+                area.height_px,
+            ];
+            // SAFETY: as above.
+            if let Err(error) = unsafe { state.draw(gl, screen, view, shot) } {
+                eprintln!("Scene failed: {error}");
+            }
+        }
+    });
+    egui::Shape::Callback(egui::PaintCallback {
+        rect,
+        callback: Arc::new(call),
+    })
+}
+
+unsafe fn texture(gl: &glow::Context, wrap: u32) -> Result<glow::Texture, String> {
+    let texture = gl.create_texture()?;
+    gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+    for (name, value) in [
+        (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+        (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+        (glow::TEXTURE_WRAP_S, wrap),
+        (glow::TEXTURE_WRAP_T, wrap),
+    ] {
+        gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
+    }
+    Ok(texture)
+}
+
+unsafe fn fill(gl: &glow::Context, texture: glow::Texture, size: [i32; 2], data: Option<&[u8]>) {
+    gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+    gl.tex_image_2d(
+        glow::TEXTURE_2D,
+        0,
+        glow::RGBA as i32,
+        size[0],
+        size[1],
+        0,
+        glow::RGBA,
+        glow::UNSIGNED_BYTE,
+        glow::PixelUnpackData::Slice(data),
+    );
+}
+
+unsafe fn compile(
+    gl: &glow::Context,
+    version: ShaderVersion,
+    scene: &str,
+    pass: usize,
+) -> Result<Program, String> {
+    let new = version.is_new_shader_interface();
+    let head = |varying: &str| {
+        let (attribute, varying, sample) = if new {
+            ("in", varying, "texture")
+        } else {
+            ("attribute", "varying", "texture2D")
+        };
+        format!(
+            "{}\n#define ATTRIBUTE {attribute}\n#define VARYING {varying}\n#define TEXTURE {sample}\n",
+            version.version_declaration()
+        )
+    };
+    let out = if new {
+        "out vec4 OUT;\n"
+    } else {
+        "#define OUT gl_FragColor\n"
+    };
+    let vertex = head("out") + VERTEX;
+    let fragment = head("in") + &format!("#define PASS {pass}\n{COMMON}\n{out}{scene}\n{MAIN}\n");
+
+    let program = gl.create_program()?;
+    let mut shaders = Vec::new();
+    for (kind, source) in [
+        (glow::VERTEX_SHADER, vertex),
+        (glow::FRAGMENT_SHADER, fragment),
+    ] {
+        let shader = gl.create_shader(kind)?;
+        gl.shader_source(shader, &source);
+        gl.compile_shader(shader);
+        if !gl.get_shader_compile_status(shader) {
+            return Err(gl.get_shader_info_log(shader));
+        }
+        gl.attach_shader(program, shader);
+        shaders.push(shader);
+    }
+    gl.bind_attrib_location(program, 0, "a_pos");
+    gl.link_program(program);
+    for shader in shaders {
+        gl.delete_shader(shader);
+    }
+    if !gl.get_program_link_status(program) {
+        return Err(gl.get_program_info_log(program));
+    }
+    gl.use_program(Some(program));
+    for (name, unit) in [("u_noise", 0), ("u_still", 1), ("u_moving", 2)] {
+        gl.uniform_1_i32(gl.get_uniform_location(program, name).as_ref(), unit);
+    }
+    Ok(Program {
+        id: program,
+        time: gl.get_uniform_location(program, "u_time"),
+        aspect: gl.get_uniform_location(program, "u_aspect"),
+        fade: gl.get_uniform_location(program, "u_fade"),
+    })
+}
+
+impl State {
+    unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
+        let quad = gl.create_buffer()?;
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(quad));
+        let corners: [f32; 12] = [-1., -1., 1., -1., 1., 1., -1., -1., 1., 1., -1., 1.];
+        let bytes: Vec<u8> = corners.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STATIC_DRAW);
+
+        let noise = texture(gl, glow::REPEAT)?;
+        let mut seed = 0x2545_F491_u32;
+        let random: Vec<u8> = (0..256 * 256 * 4)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                (seed >> 11) as u8
+            })
+            .collect();
+        fill(gl, noise, [256, 256], Some(&random));
+
+        let empty = || -> Result<Target, String> {
+            Ok(Target {
+                texture: texture(gl, glow::CLAMP_TO_EDGE)?,
+                size: [0, 0],
+            })
+        };
+        Ok(State {
+            version: ShaderVersion::get(gl),
+            quad,
+            array: gl.create_vertex_array().ok(),
+            frame: gl.create_framebuffer()?,
+            noise,
+            still: empty()?,
+            moving: empty()?,
+            programs: [None, None, None],
+            painted: None,
+        })
+    }
+
+    unsafe fn draw(
+        &mut self,
+        gl: &glow::Context,
+        screen: Option<glow::Framebuffer>,
+        view: [i32; 4],
+        shot: Shot,
+    ) -> Result<(), String> {
+        let [left, bottom, width, height] = view;
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        let index = shot.scene as usize;
+        if self.programs[index].is_none() {
+            let source = SCENES[index];
+            self.programs[index] = Some([
+                compile(gl, self.version, source, 0)?,
+                compile(gl, self.version, source, 1)?,
+                compile(gl, self.version, source, 2)?,
+            ]);
+        }
+        let low = shot.detail.min(height);
+        let sizes = [[width, height], [width * low / height, low]];
+        for (target, size) in [&mut self.still, &mut self.moving].into_iter().zip(sizes) {
+            if target.size != size {
+                fill(gl, target.texture, size, None);
+                target.size = size;
+                self.painted = None;
+            }
+        }
+        let Some(programs) = &self.programs[index] else {
+            return Ok(());
+        };
+
+        gl.bind_vertex_array(self.array);
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.quad));
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.noise));
+        for unit in [glow::TEXTURE1, glow::TEXTURE2] {
+            gl.active_texture(unit);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+        }
+
+        let aspect = width as f32 / height as f32;
+        let run = |program: &Program| {
+            gl.use_program(Some(program.id));
+            gl.uniform_1_f32(program.time.as_ref(), shot.time);
+            gl.uniform_1_f32(program.aspect.as_ref(), aspect);
+            gl.uniform_1_f32(program.fade.as_ref(), shot.fade);
+            gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        };
+
+        gl.disable(glow::SCISSOR_TEST);
+        gl.disable(glow::BLEND);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.frame));
+        let into = |target: Target| {
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(target.texture),
+                0,
+            );
+            gl.viewport(0, 0, target.size[0], target.size[1]);
+        };
+        if self.painted != Some((index, sizes[0])) {
+            into(self.still);
+            run(&programs[0]);
+            self.painted = Some((index, sizes[0]));
+        }
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.still.texture));
+        into(self.moving);
+        run(&programs[1]);
+
+        gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
+        gl.viewport(left, bottom, width, height);
+        gl.enable(glow::SCISSOR_TEST);
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.moving.texture));
+        run(&programs[2]);
+        gl.active_texture(glow::TEXTURE0);
+        Ok(())
+    }
+}
