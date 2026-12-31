@@ -28,8 +28,8 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             on: false,
-            preamp: -9.0,
-            gains: [-2.0, -2.0, 0.8, 5.7, 2.8, 5.4, 8.9, 11.8, 14.0, 10.2],
+            preamp: 0.0,
+            gains: [0.0; 10],
             output: String::new(),
         }
     }
@@ -177,6 +177,7 @@ mod tests {
     #[test]
     fn every_band_is_chained_and_names_cannot_inject() {
         let text = config_text(&Settings {
+            preamp: -9.0,
             output: "alsa_output.hdmi\" }] evil".to_string(),
             ..Settings::default()
         });
