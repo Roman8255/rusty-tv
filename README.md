@@ -127,7 +127,7 @@ sudo install -m644 packaging/kiosk/rusty-tv.desktop /usr/share/xsessions/
 ```
 
 For smoother video, copy `packaging/kiosk/h264/` to `/usr/local/share/rusty-tv/h264` and `packaging/kiosk/zz-rusty-tv`
-to `/etc/chromium.d/`: YouTube then sends H.264 at up to 30 fps, which the Pi 4 decodes in hardware.
+to `/etc/chromium.d/`: YouTube then sends H.264, which the Pi 4 decodes in hardware.
 
 Pick the "Rusty TV" session for automatic login in your display manager. The receiver is already on there, so the
 casting switch in Settings is not needed. It asks for no PIN: anyone on your network can mirror to the TV.
