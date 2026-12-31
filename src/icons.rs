@@ -26,10 +26,6 @@ pub const LOGOS: &[(&str, &str)] = &[
         "antiktv",
         "https://web.antik.sk/cdn/shop/files/favicon2.jpg?crop=center&height=180&v=1763112365&width=180",
     ),
-    (
-        "disneyplus",
-        "https://static-assets.bamgrid.com/product/disneyplus/favicons/disPlus-favicon-180x180.7d56f648dc95f59172193519.png",
-    ),
     ("hbomax", "https://www.hbomax.com/dotcom/img/hbomax/apple-touch-icon.png"),
     (
         "primevideo",
@@ -51,6 +47,8 @@ pub fn logo(key: &str, url: &str, ask: bool) -> Option<ColorImage> {
         let part = folder.join(format!("{key}.part"));
         let done = std::process::Command::new("curl")
             .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https"])
+            // Says who is asking. A site that still refuses keeps the name tile.
+            .args(["-A", "RustyTV"])
             .args(["--max-time", "20", "--max-filesize", "1000000", "-o"])
             .arg(&part)
             .arg(url)
