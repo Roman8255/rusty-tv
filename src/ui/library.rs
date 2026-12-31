@@ -191,6 +191,7 @@ mod tests {
                 "Voyo",
                 "YouTube",
                 "Netflix",
+                "Orange TV",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
