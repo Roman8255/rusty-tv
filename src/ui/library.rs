@@ -197,6 +197,7 @@ mod tests {
                 "STVR",
                 "Antik TV",
                 "O2 TV",
+                "Disney+",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
