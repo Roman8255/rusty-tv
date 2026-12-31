@@ -121,6 +121,12 @@ const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[
     ),
     ("magio", "Magio GO", "https://www.magiogo.sk", [206, 0, 110]),
     ("jojplay", "JOJ Play", "https://play.joj.sk", [196, 30, 44]),
+    (
+        "stvr",
+        "STVR",
+        "https://www.stvr.sk/televizia/archiv",
+        [20, 80, 160],
+    ),
 ];
 
 /// The tile colour of one of `SERVICES`.
