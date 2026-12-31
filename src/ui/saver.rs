@@ -63,11 +63,12 @@ impl App {
             room.top() + room.height() * (step * 0.618_034).fract(),
         );
         let line = |dy: f32, content: &str, size: f32, color: Color32| {
-            let pos = at + vec2(0.0, dy * l.s);
+            // One left edge for both lines, around the middle of the block.
+            let pos = at + vec2(-110.0, dy) * l.s;
             draw::text(
                 p,
                 pos,
-                Align2::CENTER_CENTER,
+                Align2::LEFT_CENTER,
                 content,
                 size * l.s,
                 color,
