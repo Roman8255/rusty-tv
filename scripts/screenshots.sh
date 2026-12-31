@@ -4,6 +4,7 @@
 set -euo pipefail
 out=${1:-shots}
 app=${APP:-target/release/rusty-tv}
+real_home=$HOME
 home=$(mktemp -d)
 pid=
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$home"' EXIT
@@ -24,4 +25,5 @@ for _ in $(seq 100); do
     [ -n "$token" ] && curl -fs -o /dev/null http://127.0.0.1:8792/ && break
     sleep 0.2
 done
-python3 "$(dirname "$0")/phone_shots.py" "http://127.0.0.1:8792/" "$token" "$out"
+# Playwright looks for its browser under the real home.
+HOME="$real_home" python3 "$(dirname "$0")/phone_shots.py" "http://127.0.0.1:8792/" "$token" "$out"
