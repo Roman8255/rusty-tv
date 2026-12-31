@@ -14,7 +14,7 @@ session=${SESSION:-rusty-tv-wayland}
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends --no-upgrade \
     pkg-config libxkbcommon-dev libasound2-dev \
-    sddm labwc xwayland wtype \
+    sddm labwc xwayland wtype iw \
     xserver-xorg openbox x11-utils x11-xserver-utils xdotool chromium \
     pipewire pipewire-pulse wireplumber bluez avahi-daemon \
     uxplay gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
@@ -38,6 +38,13 @@ sudo install -Dm644 "$here/zz-rusty-tv" /etc/chromium.d/zz-rusty-tv
 # The window manager's own settings, plus: every app fills the screen (Chromium remembers its size).
 sed 's|</applications>|  <application class="*" type="normal"><fullscreen>yes</fullscreen></application>\n</applications>|' \
     /etc/xdg/openbox/rc.xml | sudo tee "$share/openbox.xml" >/dev/null
+
+# Wi-Fi power saving holds back what the phone sends, so the pointer jerks. Off now and after reboots.
+printf '[connection]\nwifi.powersave=2\n' |
+    sudo install -Dm644 /dev/stdin /etc/NetworkManager/conf.d/rusty-tv-wifi.conf
+for dev in /sys/class/net/wl*; do
+    [ -e "$dev" ] && sudo /usr/sbin/iw dev "${dev##*/}" set power_save off 2>/dev/null || true
+done
 
 # Log in to the TV session by itself.
 printf '[Autologin]\nUser=%s\nSession=%s\nRelogin=true\n' "$user" "$session" |
