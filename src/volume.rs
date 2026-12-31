@@ -24,7 +24,7 @@ pub fn start() -> Option<Sender<Key>> {
     std::thread::Builder::new()
         .name("volume".into())
         .spawn(move || {
-            let mut bar = Bar::new();
+            let mut bar = Screen::new();
             let mut visible = false;
             loop {
                 let key = if visible {
@@ -281,6 +281,53 @@ fn render(level: f32, muted: bool, under: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Where the bar is drawn: a layer above everything in the Wayland kiosk,
+/// else an X window of our own.
+enum Screen {
+    X11(Bar),
+    Wayland(Box<crate::wayland::Overlay>),
+}
+
+impl Screen {
+    fn new() -> Option<Self> {
+        if crate::wayland::display().is_some() {
+            let overlay = crate::wayland::Overlay::new(WIDTH, HEIGHT, LEFT)?;
+            return Some(Self::Wayland(Box::new(overlay)));
+        }
+        Bar::new().map(Self::X11)
+    }
+
+    fn show(&mut self, level: f32, muted: bool) {
+        match self {
+            Self::X11(bar) => bar.show(level, muted),
+            Self::Wayland(overlay) => {
+                let _ = overlay.show(&translucent(level, muted));
+            }
+        }
+    }
+
+    fn hide(&mut self) {
+        match self {
+            Self::X11(bar) => bar.hide(),
+            Self::Wayland(overlay) => overlay.hide(),
+        }
+    }
+}
+
+/// The bar with real transparency: drawn over black it is already premultiplied,
+/// so only the coverage of the card has to be added.
+fn translucent(level: f32, muted: bool) -> Vec<u8> {
+    let mut pixels = render(level, muted, &[]);
+    let (width, height) = (f32::from(WIDTH), f32::from(HEIGHT));
+    for (i, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+        let px = (i % usize::from(WIDTH)) as f32 + 0.5;
+        let py = (i / usize::from(WIDTH)) as f32 + 0.5;
+        let card = cover(rounded(px, py, (0.0, 0.0, width, height), width / 2.0));
+        pixel[3] = (card * 0.96 * 255.0) as u8;
+    }
+    pixels
 }
 
 /// A window the window manager leaves alone, so it stays above fullscreen apps.

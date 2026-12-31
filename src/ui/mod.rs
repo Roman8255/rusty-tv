@@ -542,7 +542,34 @@ impl App {
         let Some((_, process)) = self.running.iter().find(|(open, _)| open == id) else {
             return;
         };
-        if let Err(error) = process.raise() {
+        // In the Wayland kiosk a window is found by the name Chromium gives it.
+        #[cfg(target_os = "linux")]
+        let raised = if crate::wayland::display().is_some() {
+            let host = if id == apps::GAMES {
+                Some(self.info.games_url.clone())
+            } else {
+                self.apps
+                    .iter()
+                    .find(|a| a.id == id)
+                    .and_then(|a| match &a.target {
+                        apps::Target::Web(url) => Some(url.clone()),
+                        _ => None,
+                    })
+            };
+            let host = host.and_then(|url| {
+                let rest = url.split("//").nth(1)?;
+                rest.split(['/', ':', '?', '#']).next().map(str::to_string)
+            });
+            crate::wayland::activate(|app, title| match &host {
+                Some(host) => app.starts_with(&format!("chrome-{host}__")),
+                None => title != "Rusty TV" && app != "rusty-tv",
+            })
+        } else {
+            process.raise()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let raised = process.raise();
+        if let Err(error) = raised {
             let now = ctx.input(|i| i.time);
             self.toast = Some((format!("Could not switch to it: {error}"), now + 5.0));
         }
@@ -894,9 +921,14 @@ impl App {
     }
 
     /// Puts the home screen in front of whatever is running.
-    fn bring_home(&mut self, ctx: &Context) {
+    pub(super) fn bring_home(&mut self, ctx: &Context) {
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
+        // XWayland's own request is not always obeyed over a Wayland window.
+        #[cfg(target_os = "linux")]
+        if crate::wayland::display().is_some() {
+            let _ = crate::wayland::activate(|_, title| title == "Rusty TV");
+        }
         self.go_home();
     }
 

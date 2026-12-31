@@ -441,6 +441,13 @@ fn web_window(browser: PathBuf, id: &str, url: &str) -> Command {
     if cfg!(target_os = "linux") {
         command.arg("--enable-features=OverlayScrollbar");
     }
+    // Native Wayland in the Wayland kiosk: video is much smoother than through X.
+    #[cfg(target_os = "linux")]
+    if let Some(display) = crate::wayland::display() {
+        command
+            .env("WAYLAND_DISPLAY", display)
+            .arg("--ozone-platform=wayland");
+    }
     command
 }
 

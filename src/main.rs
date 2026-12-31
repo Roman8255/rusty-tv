@@ -15,6 +15,8 @@ mod system;
 mod ui;
 #[cfg(target_os = "linux")]
 mod volume;
+#[cfg(target_os = "linux")]
+mod wayland;
 
 use eframe::egui;
 use std::sync::{mpsc, Arc};

@@ -2354,6 +2354,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tungstenite",
+ "wayland-client",
+ "wayland-protocols-wlr",
  "x11rb",
 ]
 

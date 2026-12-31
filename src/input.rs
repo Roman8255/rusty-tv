@@ -10,8 +10,16 @@ use enigo::{Axis, Coordinate, Direction, Enigo, Keyboard, Mouse, Settings};
 /// systems in wheel notches, which are several lines each.
 const PIXELS_PER_STEP: f32 = if cfg!(target_os = "macos") { 8.0 } else { 30.0 };
 
+/// How events reach other apps: through enigo, or in the Wayland kiosk through
+/// `wtype` for keys and a virtual pointer for the trackpad.
+enum Out {
+    Enigo(Box<Enigo>),
+    #[cfg(target_os = "linux")]
+    Wayland(Box<crate::wayland::Mouse>),
+}
+
 pub struct Injector {
-    enigo: Enigo,
+    out: Out,
     moved: (Remainder, Remainder),
     scrolled: (Remainder, Remainder),
 }
@@ -19,12 +27,8 @@ pub struct Injector {
 impl Injector {
     /// `None` when the system does not let us send input.
     pub fn new() -> Option<Self> {
-        let settings = Settings {
-            open_prompt_to_get_permissions: false,
-            ..Settings::default()
-        };
         Some(Self {
-            enigo: Enigo::new(&settings).ok()?,
+            out: Out::new()?,
             moved: Default::default(),
             scrolled: Default::default(),
         })
@@ -33,38 +37,23 @@ impl Injector {
     /// Failures are ignored: a lost event is better than a crashed TV.
     pub fn apply(&mut self, event: &Remote) {
         match event {
-            Remote::Key(key) => {
-                if let Some(key) = system_key(*key) {
-                    let _ = self.enigo.key(key, Direction::Click);
-                }
-            }
-            Remote::Text(text) => {
-                let _ = self.enigo.text(text);
-            }
+            Remote::Key(key) => self.out.key(*key),
+            Remote::Text(text) => self.out.text(text),
             Remote::Move { dx, dy } => {
                 let x = self.moved.0.take(*dx, 1.0);
                 let y = self.moved.1.take(*dy, 1.0);
                 if x != 0 || y != 0 {
-                    let _ = self.enigo.move_mouse(x, y, Coordinate::Rel);
+                    self.out.motion(x, y);
                 }
             }
-            Remote::Click(button) => {
-                let button = match button {
-                    Button::Left => enigo::Button::Left,
-                    Button::Right => enigo::Button::Right,
-                };
-                let _ = self.enigo.button(button, Direction::Click);
-            }
+            Remote::Click(button) => self.out.click(*button),
             Remote::Scroll { dx, dy } => {
-                // Content follows the finger, while enigo counts down/right as
+                // Content follows the finger, while wheels count down/right as
                 // positive, hence the negation.
                 let x = self.scrolled.0.take(-*dx, PIXELS_PER_STEP);
                 let y = self.scrolled.1.take(-*dy, PIXELS_PER_STEP);
-                if y != 0 {
-                    let _ = self.enigo.scroll(y, Axis::Vertical);
-                }
-                if x != 0 {
-                    let _ = self.enigo.scroll(x, Axis::Horizontal);
+                if x != 0 || y != 0 {
+                    self.out.scroll(x, y);
                 }
             }
             // Handled by the TV UI itself.
@@ -77,6 +66,123 @@ impl Injector {
             | Remote::Wallpaper(_) => {}
         }
     }
+}
+
+impl Out {
+    fn new() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        if crate::wayland::display().is_some() {
+            return Some(Out::Wayland(Box::new(crate::wayland::Mouse::new()?)));
+        }
+        let settings = Settings {
+            open_prompt_to_get_permissions: false,
+            ..Settings::default()
+        };
+        Some(Out::Enigo(Box::new(Enigo::new(&settings).ok()?)))
+    }
+
+    fn key(&mut self, key: Key) {
+        match self {
+            Out::Enigo(enigo) => {
+                if let Some(key) = system_key(key) {
+                    let _ = enigo.key(key, Direction::Click);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Out::Wayland(_) => {
+                if let Some(name) = keysym(key) {
+                    wtype(&["-k", name]);
+                }
+            }
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        match self {
+            Out::Enigo(enigo) => {
+                let _ = enigo.text(text);
+            }
+            #[cfg(target_os = "linux")]
+            Out::Wayland(_) => wtype(&["--", text]),
+        }
+    }
+
+    fn motion(&mut self, x: i32, y: i32) {
+        match self {
+            Out::Enigo(enigo) => {
+                let _ = enigo.move_mouse(x, y, Coordinate::Rel);
+            }
+            #[cfg(target_os = "linux")]
+            Out::Wayland(mouse) => mouse.motion(x, y),
+        }
+    }
+
+    fn click(&mut self, button: Button) {
+        match self {
+            Out::Enigo(enigo) => {
+                let button = match button {
+                    Button::Left => enigo::Button::Left,
+                    Button::Right => enigo::Button::Right,
+                };
+                let _ = enigo.button(button, Direction::Click);
+            }
+            #[cfg(target_os = "linux")]
+            Out::Wayland(mouse) => mouse.click(match button {
+                Button::Left => crate::wayland::LEFT,
+                Button::Right => crate::wayland::RIGHT,
+            }),
+        }
+    }
+
+    fn scroll(&mut self, x: i32, y: i32) {
+        match self {
+            Out::Enigo(enigo) => {
+                if y != 0 {
+                    let _ = enigo.scroll(y, Axis::Vertical);
+                }
+                if x != 0 {
+                    let _ = enigo.scroll(x, Axis::Horizontal);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Out::Wayland(mouse) => mouse.scroll(x, y),
+        }
+    }
+}
+
+/// Runs to the end, so that what is typed arrives in order.
+#[cfg(target_os = "linux")]
+fn wtype(args: &[&str]) {
+    let _ = std::process::Command::new("wtype")
+        .env(
+            "WAYLAND_DISPLAY",
+            crate::wayland::display().unwrap_or_default(),
+        )
+        .args(args)
+        .status();
+}
+
+/// The XKB name of the key that `system_key` would press.
+#[cfg(target_os = "linux")]
+fn keysym(key: Key) -> Option<&'static str> {
+    Some(match key {
+        Key::Up => "Up",
+        Key::Down => "Down",
+        Key::Left => "Left",
+        Key::Right => "Right",
+        Key::Ok => "Return",
+        Key::Back => "Escape",
+        Key::Backspace => "BackSpace",
+        Key::Tab => "Tab",
+        Key::Space => "space",
+        Key::VolumeUp => "XF86AudioRaiseVolume",
+        Key::VolumeDown => "XF86AudioLowerVolume",
+        Key::Mute => "XF86AudioMute",
+        Key::PlayPause => "XF86AudioPlay",
+        Key::NextTrack => "XF86AudioNext",
+        Key::PrevTrack => "XF86AudioPrev",
+        Key::Home | Key::Search | Key::Apps | Key::Menu => return None,
+    })
 }
 
 fn system_key(key: Key) -> Option<enigo::Key> {

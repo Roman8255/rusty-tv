@@ -2,7 +2,7 @@
 use super::draw::{self, white, Icon, TEXT};
 use super::kids::PinFor;
 use super::{App, Layout, Overlay, LINK};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect, ViewportCommand};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, Context, Rect};
 
 /// Cards visible at once.
 const VISIBLE: usize = 4;
@@ -135,8 +135,7 @@ impl App {
             }
             Mode::Confirm(1) => {
                 // The app keeps running; the TV home comes to the front.
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
-                self.go_home();
+                self.bring_home(ctx);
             }
             Mode::Confirm(_) => self.switcher.mode = Mode::Cards,
         }
