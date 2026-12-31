@@ -1,0 +1,26 @@
+#!/bin/sh
+# Rusty TV kiosk: a window manager (to switch between apps) and Rusty TV, nothing else.
+xset s off -dpms
+# The TV reports a made-up physical size, which would blow everything up threefold.
+export WINIT_X11_SCALE_FACTOR=1
+# No desktop handles the volume keys here, so Rusty TV does.
+export RUSTY_TV_KIOSK=1
+openbox &
+# Screen mirroring from iPhone, iPad and Mac (AirPlay).
+# $$ becomes Rusty TV at the exec below, so the receiver stops when the session ends.
+(while kill -0 $$ 2>/dev/null; do
+    uxplay -n "Rusty TV" -nh -fs -vs ximagesink -as pulsesink >"$HOME/uxplay.log" 2>&1 &
+    receiver=$!
+    while kill -0 $$ 2>/dev/null && kill -0 $receiver 2>/dev/null; do sleep 2; done
+    kill $receiver 2>/dev/null
+    sleep 3
+done) &
+# Started too early, the window misses fullscreen and stays black: wait for the window manager.
+for _ in $(seq 100); do
+    xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break
+    sleep 0.1
+done
+sleep 1
+# After a restart the old copy may still hold the port for a moment.
+for _ in $(seq 50); do ss -ltn | grep -q ":6767 " || break; sleep 0.2; done
+exec /usr/local/bin/rusty-tv --fullscreen >"$HOME/rusty-tv.log" 2>&1

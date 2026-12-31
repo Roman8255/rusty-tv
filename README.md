@@ -115,6 +115,20 @@ app in System Settings > Privacy & Security > Accessibility.
 
 Release archives are not code-signed or notarized, so macOS and Windows will warn before running them.
 
+### Raspberry Pi as a TV (kiosk)
+
+`packaging/kiosk/` starts Rusty TV alone on X with Openbox, and keeps an AirPlay receiver running for screen
+mirroring from iPhone, iPad and Mac. Install `openbox x11-utils x11-xserver-utils uxplay` with the GStreamer
+plugins (`base`, `good`, `bad`, `libav`, `x`, `pulseaudio`), then:
+
+```sh
+sudo install -m755 target/release/rusty-tv packaging/kiosk/rusty-tv-session /usr/local/bin/
+sudo install -m644 packaging/kiosk/rusty-tv.desktop /usr/share/xsessions/
+```
+
+Pick the "Rusty TV" session for automatic login in your display manager. The receiver is already on there, so the
+casting switch in Settings is not needed. It asks for no PIN: anyone on your network can mirror to the TV.
+
 ## Security of the remote
 
 The remote is for your home network only. It uses **plain HTTP**, so others on the same network who can watch the traffic can read what

@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=XSession
+Name=Rusty TV
+Exec=/usr/local/bin/rusty-tv-session
