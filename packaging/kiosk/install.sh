@@ -39,7 +39,7 @@ sudo install -Dm644 "$here/zz-rusty-tv" /etc/chromium.d/zz-rusty-tv
 sed 's|</applications>|  <application class="*" type="normal"><fullscreen>yes</fullscreen></application>\n</applications>|' \
     /etc/xdg/openbox/rc.xml | sudo tee "$share/openbox.xml" >/dev/null
 
-# Wi-Fi power saving holds back what the phone sends, so the pointer jerks. Off now and after reboots.
+# Wi-Fi power saving can delay what the phone sends. Off now and after reboots.
 printf '[connection]\nwifi.powersave=2\n' |
     sudo install -Dm644 /dev/stdin /etc/NetworkManager/conf.d/rusty-tv-wifi.conf
 for dev in /sys/class/net/wl*; do

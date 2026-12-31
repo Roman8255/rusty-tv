@@ -124,7 +124,13 @@ impl Mouse {
 
     fn send(&mut self) {
         self.pointer.frame();
-        let _ = self.client.queue.roundtrip(&mut self.client.state);
+        // Sent without waiting for an answer: a roundtrip for every step held the pointer back.
+        let queue = &mut self.client.queue;
+        let _ = queue.flush();
+        if let Some(guard) = queue.prepare_read() {
+            let _ = guard.read();
+        }
+        let _ = queue.dispatch_pending(&mut self.client.state);
     }
 
     pub fn motion(&mut self, dx: i32, dy: i32) {

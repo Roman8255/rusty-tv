@@ -39,7 +39,8 @@ fn icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let fullscreen = std::env::args().any(|a| a == "--fullscreen")
         || (!model::demo() && model::Config::load().start_fullscreen);
-    let options = eframe::NativeOptions {
+    #[allow(unused_mut)]
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("rusty-tv")
             .with_icon(icon())
@@ -49,6 +50,12 @@ fn main() -> eframe::Result {
             .with_fullscreen(fullscreen),
         ..Default::default()
     };
+    // Behind a Wayland app, XWayland shows our hidden window once a second, and waiting for that
+    // holds up everything the phone sends. No vsync there; `App::logic` paces the frames.
+    #[cfg(target_os = "linux")]
+    if wayland::display().is_some() {
+        options.glow_options.vsync = false;
+    }
     eframe::run_native(
         "Rusty TV",
         options,

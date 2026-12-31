@@ -37,6 +37,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The shortest time between two frames where they are paced by hand.
+#[cfg(target_os = "linux")]
+const FRAME: Duration = Duration::from_millis(16);
 /// The window of a link sent from the phone; it is no tile of its own.
 const LINK: &str = "web:link";
 const MAX_RECENT: usize = 10;
@@ -263,6 +266,9 @@ pub struct App {
     running: Vec<(String, Process)>,
 
     hub_focused: bool,
+    /// When the last frame began, to pace frames where there is no vsync.
+    #[cfg(target_os = "linux")]
+    last_frame: std::time::Instant,
     injector: Option<Injector>,
     /// Where the open link window was sent, to find it again.
     #[cfg(target_os = "linux")]
@@ -373,6 +379,8 @@ impl App {
             pick: Glide::default(),
             running: Vec::new(),
             hub_focused: true,
+            #[cfg(target_os = "linux")]
+            last_frame: std::time::Instant::now(),
             injector: None,
             #[cfg(target_os = "linux")]
             link_url: None,
@@ -1974,6 +1982,12 @@ impl eframe::App for App {
     /// Also runs while the window is hidden behind a launched app, which is
     /// exactly when the phone remote is needed most.
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        // At most 60 a second in the Wayland kiosk, which draws without vsync (see `main`).
+        #[cfg(target_os = "linux")]
+        if crate::wayland::display().is_some() {
+            std::thread::sleep(FRAME.saturating_sub(self.last_frame.elapsed()));
+            self.last_frame = std::time::Instant::now();
+        }
         self.hub_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         self.poll_workers(ctx);
         self.drain_remote(ctx);
