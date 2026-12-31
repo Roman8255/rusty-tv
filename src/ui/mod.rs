@@ -48,6 +48,8 @@ const FRAME: Duration = Duration::from_millis(16);
 /// The window of a link sent from the phone; it is no tile of its own.
 const LINK: &str = "web:link";
 const MAX_RECENT: usize = 10;
+/// The row itself holds only the last ones; more are kept for when one is hidden.
+const SHOWN_RECENT: usize = 2;
 const SCREENSHOT_AFTER: u32 = 60;
 
 /// One card of the Settings row.

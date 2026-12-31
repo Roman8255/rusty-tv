@@ -493,6 +493,22 @@ fn a_tap_that_moves_presses_and_releases_at_once_clicks() {
 }
 
 #[test]
+fn recent_shows_only_the_last_two() {
+    let mut tv = Tv::new();
+    let ids: Vec<String> = tv.app.apps.iter().take(4).map(|a| a.id.clone()).collect();
+    for id in &ids {
+        tv.app.remember(id.clone());
+    }
+    let shown: Vec<&str> = tv
+        .app
+        .recent
+        .iter()
+        .map(|&i| tv.app.apps[i].id.as_str())
+        .collect();
+    assert_eq!(shown, [&ids[3], &ids[2]]);
+}
+
+#[test]
 fn a_screen_scaled_up_threefold_still_fits() {
     // 1920x1080 at the factor a TV with a made-up physical size leads to.
     let small = Layout::new(Rect::from_min_size(pos2(0.0, 0.0), vec2(604.0, 340.0)), 100);

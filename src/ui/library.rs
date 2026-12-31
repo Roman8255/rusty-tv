@@ -41,6 +41,7 @@ impl App {
                 .iter()
                 .filter_map(|id| apps.iter().position(|a| &a.id == id))
                 .filter(|i| listed.contains(i))
+                .take(super::SHOWN_RECENT)
                 .collect();
         }
     }
