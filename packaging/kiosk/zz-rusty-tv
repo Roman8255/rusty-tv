@@ -1,0 +1,6 @@
+# Rusty TV on a Raspberry Pi: lighter video playback. Delete this file to undo.
+# The screen reader tree costs a lot of CPU on busy pages.
+CHROMIUM_FLAGS=$(printf '%s' "$CHROMIUM_FLAGS" | sed 's/--force-renderer-accessibility//g')
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ignore-gpu-blocklist --enable-zero-copy"
+# H.264 on YouTube, decoded by the hardware.
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --load-extension=/usr/local/share/rusty-tv/h264"

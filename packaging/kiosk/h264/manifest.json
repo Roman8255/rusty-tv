@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Rusty TV: H.264 on YouTube",
+  "description": "Asks YouTube for video that a Raspberry Pi 4 can decode in hardware.",
+  "version": "1.0",
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["h264.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ]
+}
