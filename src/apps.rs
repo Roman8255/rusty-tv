@@ -127,6 +127,7 @@ const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[
         "https://www.stvr.sk/televizia/archiv",
         [20, 80, 160],
     ),
+    ("antiktv", "Antik TV", "https://web.antik.sk", [0, 122, 92]),
 ];
 
 /// The tile colour of one of `SERVICES`.

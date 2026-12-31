@@ -195,6 +195,7 @@ mod tests {
                 "Magio GO",
                 "JOJ Play",
                 "STVR",
+                "Antik TV",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
