@@ -1,6 +1,6 @@
-// The Pi 4 decodes H.264 in hardware, but not VP8, VP9 or AV1.
+// The Pi 4 decodes H.264 in hardware, but not VP8, VP9 or AV1, and cannot show 60 frames a second in Full HD.
 (() => {
-  const unfit = type => /vp0?[89]|av01/i.test(type);
+  const unfit = type => /vp0?[89]|av01/i.test(type) || Number(/framerate=(\d+)/.exec(type)?.[1]) > 30;
   const refuse = (owner, name, no) => {
     const real = owner?.[name];
     if (!real) return;
