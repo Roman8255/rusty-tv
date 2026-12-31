@@ -78,6 +78,16 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 Gamepads, CEC, casting and the power commands have not been tried on real hardware yet.
 Kids mode limits what Rusty TV offers; it does not lock the computer. If the parent PIN is forgotten, remove `parent_pin` from `config.json`.
 
+### Party games
+
+Open **Hry** on the home screen. Everyone on the same network scans the QR code,
+types a name and plays with their own phone as the controller, up to 12 people:
+Človeče, Hady a rebríky, Farby, Lode, Kvíz, Kresli a hádaj, Bluf, Kto z nás,
+Hadíky, Pong for four, Bomby and Reflex. The games are in Slovak.
+
+Guests join with a room code that only lets them play: it gives no access to
+the remote, the keyboard or files.
+
 ## Run
 
 You need a stable [Rust toolchain](https://rustup.rs/). On Linux, first install `pkg-config` and the `libxkbcommon` and ALSA development

@@ -110,6 +110,8 @@ pub struct ServerInfo {
     pub pair_url: String,
     /// Code to type when the address is entered by hand.
     pub pin: String,
+    /// The games board, for a browser on this computer only.
+    pub games_url: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

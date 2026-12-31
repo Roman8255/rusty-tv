@@ -22,6 +22,20 @@ use tungstenite::{Message, WebSocket};
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 const PAGE: &str = include_str!("../web/remote.html");
+const PLAY_PAGE: &str = include_str!("../web/games/play.html");
+const BOARD_PAGE: &str = concat!(
+    include_str!("../web/games/tv.html"),
+    "<script>\n",
+    include_str!("../web/games/core.js"),
+    include_str!("../web/games/board.js"),
+    include_str!("../web/games/party.js"),
+    include_str!("../web/games/action.js"),
+    "</script>\n</body></html>\n",
+);
+/// The board sends whole screens for the phones.
+const MAX_BOARD_MESSAGE: usize = 64 * 1024;
+/// A phone or board that says nothing for this long is gone.
+const GAME_SILENCE: Duration = Duration::from_secs(25);
 
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_WS_MESSAGE: usize = 4 * 1024;
@@ -32,7 +46,7 @@ const MAX_PIXELS: u64 = 40_000_000;
 const MAX_TEXT_CHARS: usize = 1000;
 const MAX_DELTA: f32 = 2000.0;
 const MAX_CONNECTIONS: usize = 32;
-const MAX_PER_IP: usize = 8;
+const MAX_PER_IP: usize = 16;
 const PORT_TRIES: u16 = 10;
 const PIN_ATTEMPTS: u32 = 5;
 
@@ -87,6 +101,13 @@ fn start_with(
         stop: stop.clone(),
         pair_url: format!("http://{ip}:{port}/#{token}"),
         pin: pin.clone(),
+        games_url: String::new(),
+    };
+    let room_code = random_pin()?;
+    let board_key = random_token()?;
+    let info = ServerInfo {
+        games_url: format!("http://127.0.0.1:{port}/tv#{board_key}"),
+        ..info
     };
     let shared = Arc::new(Shared {
         token,
@@ -98,6 +119,11 @@ fn start_with(
         gate: Mutex::new(PinGate::default()),
         clients: Mutex::new(HashMap::new()),
         uploading: AtomicBool::new(false),
+        ip: ip.to_string(),
+        room_code,
+        board_key,
+        room: Mutex::default(),
+        room_gate: Mutex::default(),
         timeouts,
         stop: stop.clone(),
     });
@@ -306,6 +332,13 @@ struct Shared {
     uploading: AtomicBool,
     timeouts: Timeouts,
     stop: Arc<Stop>,
+    ip: String,
+    /// Six digits players use to join; guests never learn the PIN or token.
+    room_code: String,
+    /// Proves that a socket is the board Rusty TV opened itself.
+    board_key: String,
+    room: Mutex<crate::games::Room>,
+    room_gate: Mutex<PinGate>,
 }
 
 impl Shared {
@@ -573,7 +606,10 @@ fn handle(stream: TcpStream, shared: &Shared) {
         return refuse(&mut conn, "421 Misdirected Request", "use the IP address");
     }
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/" | "/index.html") => serve_page(&mut conn, &host),
+        ("GET", "/" | "/index.html") => serve_page(&mut conn, &host, PAGE),
+        ("GET", "/play") => serve_page(&mut conn, &host, PLAY_PAGE),
+        ("GET", "/tv") => serve_page(&mut conn, &host, BOARD_PAGE),
+        ("GET", "/game") => game_socket(conn, req, shared),
         ("GET", "/ws") => websocket(conn, req, shared),
         ("POST", "/pair" | "/wallpaper" | "/file") if !origin_matches(&req) => {
             refuse(&mut conn, "403 Forbidden", "bad origin")
@@ -585,7 +621,7 @@ fn handle(stream: TcpStream, shared: &Shared) {
     }
 }
 
-fn serve_page(conn: &mut Timed, host: &str) {
+fn serve_page(conn: &mut Timed, host: &str, page: &str) {
     // `host` passed `host_allowed`, so it is safe to put into a header. Older
     // Safari does not count ws:// as 'self'.
     let headers = format!(
@@ -599,7 +635,7 @@ fn serve_page(conn: &mut Timed, host: &str) {
         "200 OK",
         "text/html; charset=utf-8",
         &headers,
-        PAGE.as_bytes(),
+        page.as_bytes(),
     );
 }
 
@@ -1033,9 +1069,226 @@ fn websocket(mut conn: Timed, req: Request, shared: &Shared) {
     }
 }
 
+/// Writes everything queued for one game socket, so that a slow phone never
+/// holds up the others.
+fn writer(stream: TcpStream) -> io::Result<crate::games::Outbox> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<String>(64);
+    std::thread::Builder::new()
+        .name("game-out".into())
+        .spawn(move || {
+            let mut ws = WebSocket::from_raw_socket(stream, Role::Server, None);
+            for text in rx {
+                if ws.send(Message::text(text)).is_err() {
+                    let _ = ws.get_ref().shutdown(Shutdown::Both);
+                    return;
+                }
+            }
+        })?;
+    Ok(tx)
+}
+
+fn game_socket(mut conn: Timed, req: Request, shared: &Shared) {
+    let local = conn.stream.peer_addr().is_ok_and(|a| a.ip().is_loopback());
+    let same_origin = origin_matches(&req);
+    let Some(key) = req.header("sec-websocket-key") else {
+        return refuse(&mut conn, "400 Bad Request", "not a WebSocket request");
+    };
+    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let response = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    if !same_origin || conn.write_all(response.as_bytes()).is_err() {
+        return;
+    }
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_BOARD_MESSAGE))
+        .max_frame_size(Some(MAX_BOARD_MESSAGE));
+    let mut ws = WebSocket::from_partially_read(conn, req.rest, Role::Server, Some(config));
+    let hello = loop {
+        match ws.read() {
+            Ok(Message::Text(text)) => break serde_json::from_str::<Value>(text.as_str()).ok(),
+            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+            _ => return,
+        }
+    };
+    let Some(hello) = hello else { return };
+    let text = |k: &str| hello[k].as_str().unwrap_or_default();
+    let Ok(out) = ws.get_ref().stream.try_clone().and_then(writer) else {
+        return;
+    };
+    let deny = |why: &str| {
+        let _ = out.try_send(json!({ "t": why }).to_string());
+    };
+    ws.get_mut().deadline = None;
+    ws.get_mut().idle = GAME_SILENCE;
+    match text("t") {
+        "board" => {
+            if !local || !constant_time_eq(&shared.board_key, text("key")) {
+                return deny("denied");
+            }
+            let link = {
+                let mut room = lock(&shared.room);
+                let link = room.link();
+                let players = room.open_board(link, out.clone());
+                let url = format!(
+                    "http://{}:{}/play#{}",
+                    shared.ip, shared.port, shared.room_code
+                );
+                let welcome = json!({ "t": "room", "url": url, "code": shared.room_code,
+                    "qr": qr_rows(&url), "players": players });
+                let _ = out.try_send(welcome.to_string());
+                link
+            };
+            read_game(&mut ws, shared, &out, |v| lock(&shared.room).board_said(&v));
+            lock(&shared.room).close_board(link);
+        }
+        "join" => {
+            let known =
+                lock(&shared.room_gate).check(Instant::now(), &shared.room_code, text("code"));
+            if known != PinResult::Accepted {
+                return deny("denied");
+            }
+            let Ok(new_key) = random_token() else { return };
+            let (link, no) = {
+                let mut room = lock(&shared.room);
+                let link = room.link();
+                let no = room.join(link, out.clone(), text("key"), text("name"), new_key);
+                (link, no)
+            };
+            let Some(no) = no else { return deny("full") };
+            read_game(&mut ws, shared, &out, |v| {
+                if v["t"] == "in" {
+                    lock(&shared.room).player_said(no, v["d"].clone());
+                }
+            });
+            lock(&shared.room).leave(no, link);
+        }
+        _ => {}
+    }
+}
+
+/// Reads one game socket until it closes or goes quiet. Pings are answered here.
+fn read_game(
+    ws: &mut WebSocket<Timed>,
+    shared: &Shared,
+    out: &crate::games::Outbox,
+    mut handle: impl FnMut(Value),
+) {
+    loop {
+        let message = ws.read();
+        if shared.stop.asked.load(Ordering::SeqCst) {
+            return;
+        }
+        match message {
+            Ok(Message::Text(text)) => match serde_json::from_str::<Value>(text.as_str()) {
+                Ok(v) if v["t"] == "ping" => {
+                    let _ = out.try_send(r#"{"t":"pong"}"#.to_string());
+                }
+                Ok(v) => handle(v),
+                Err(_) => {}
+            },
+            Ok(Message::Close(_)) | Err(_) => return,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn qr_rows(text: &str) -> Vec<String> {
+    let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else {
+        return Vec::new();
+    };
+    code.to_colors()
+        .chunks(code.width())
+        .map(|row| {
+            row.iter()
+                .map(|c| if *c == qrcode::Color::Dark { '1' } else { '0' })
+                .collect()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn game_socket_as(s: &Server, hello: Value) -> tungstenite::WebSocket<TcpStream> {
+        let host = s.host();
+        let mut request = format!("ws://{host}/game")
+            .into_client_request()
+            .expect("request");
+        let origin = format!("http://{host}").parse().expect("origin");
+        request.headers_mut().insert("Origin", origin);
+        let stream = TcpStream::connect(&host).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        let (mut ws, _) = tungstenite::client(request, stream).expect("upgrade");
+        ws.send(Message::text(hello.to_string())).expect("hello");
+        ws
+    }
+
+    fn next(ws: &mut tungstenite::WebSocket<TcpStream>) -> Value {
+        let text = ws.read().expect("read").into_text().expect("text");
+        serde_json::from_str(text.as_str()).expect("json")
+    }
+
+    #[test]
+    fn players_only_reach_the_board() {
+        let s = Server::new();
+        let key = s.info.games_url.split('#').nth(1).expect("key").to_string();
+        let mut wrong = game_socket_as(&s, json!({"t":"board","key":"nope"}));
+        assert_eq!(next(&mut wrong)["t"], "denied");
+        let mut board = game_socket_as(&s, json!({"t":"board","key":key}));
+        let room = next(&mut board);
+        let code = room["code"].as_str().expect("code").to_string();
+        assert!(room["qr"].as_array().is_some_and(|r| !r.is_empty()));
+
+        let other = if code == "000000" { "000001" } else { "000000" };
+        let mut bad = game_socket_as(&s, json!({"t":"join","code":other}));
+        assert_eq!(next(&mut bad)["t"], "denied");
+
+        let mut phones: Vec<_> = (0..crate::games::MAX_PLAYERS)
+            .map(|_| game_socket_as(&s, json!({"t":"join","code":code,"name":"A"})))
+            .collect();
+        let joined: Vec<Value> = phones.iter_mut().map(next).collect();
+        for _ in 0..phones.len() {
+            assert_eq!(next(&mut board)["t"], "join");
+        }
+        let mut extra = game_socket_as(&s, json!({"t":"join","code":code}));
+        assert_eq!(next(&mut extra)["t"], "full");
+
+        // A player cannot use the remote's commands.
+        phones[0]
+            .send(Message::text(r#"{"t":"key","k":"home"}"#))
+            .expect("send");
+        phones[0]
+            .send(Message::text(r#"{"t":"in","d":{"a":1}}"#))
+            .expect("send");
+        let got = next(&mut board);
+        assert_eq!(
+            (got["t"].as_str(), got["p"].clone()),
+            (Some("in"), joined[0]["p"].clone())
+        );
+        assert!(s.rx.try_recv().is_err());
+
+        // A private screen reaches its owner and nobody else.
+        let private = json!({"t":"ui","p":joined[1]["p"],"d":["secret"]});
+        board
+            .send(Message::text(private.to_string()))
+            .expect("send");
+        board
+            .send(Message::text(r#"{"t":"ui","d":["all"]}"#))
+            .expect("send");
+        assert_eq!(next(&mut phones[1])["d"][0], "secret");
+        assert_eq!(next(&mut phones[0])["d"][0], "all");
+
+        // The same phone gets its seat back.
+        drop(phones.remove(0));
+        assert_eq!(next(&mut board)["t"], "leave");
+        let mut again = game_socket_as(&s, json!({"t":"join","code":code,"key":joined[0]["key"]}));
+        assert_eq!(next(&mut again)["p"], joined[0]["p"]);
+    }
 
     #[test]
     fn only_web_addresses_are_accepted() {

@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
       - run: cargo fmt --all --check
+      # The party games: every one is played to the end with random taps.
+      - run: node web/games/fuzz.test.js
 
   test:
     name: clippy and test (${{ matrix.os }})

@@ -100,8 +100,12 @@ pub fn web(name: &str, url: &str) -> AppEntry {
     }
 }
 
+/// The party games; its address comes from the running server.
+pub const GAMES: &str = "web:games";
+
 pub fn builtin() -> Vec<AppEntry> {
     [
+        ("games", "Hry", "games:"),
         ("youtube", "YouTube", "https://www.youtube.com"),
         ("spotify", "Spotify", "https://open.spotify.com"),
         ("voyo", "Voyo", "https://voyo.markiza.sk"),

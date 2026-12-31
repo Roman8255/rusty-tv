@@ -183,6 +183,6 @@ mod tests {
         let ids = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         let order = arrange(&apps, &ids(&["web:voyo", "gone"]), &ids(&["web:spotify"]));
         let names: Vec<&str> = order.iter().map(|&i| apps[i].name.as_str()).collect();
-        assert_eq!(names, ["Voyo", "YouTube", "Netflix"]);
+        assert_eq!(names, ["Voyo", "Hry", "YouTube", "Netflix"]);
     }
 }

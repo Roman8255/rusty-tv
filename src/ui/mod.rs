@@ -451,7 +451,11 @@ impl App {
             let opened = if cfg!(test) {
                 Ok(Process::Demo)
             } else {
-                apps::launch(app)
+                let mut app = app.clone();
+                if app.id == apps::GAMES {
+                    app.target = apps::Target::Web(self.info.games_url.clone());
+                }
+                apps::launch(&app)
             };
             match opened {
                 Ok(process) => {

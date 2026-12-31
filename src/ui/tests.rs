@@ -24,6 +24,7 @@ impl Tv {
             stop: Arc::new(Stop::default()),
             pair_url: "http://192.168.1.50:6767/#demo".into(),
             pin: "123456".into(),
+            games_url: String::new(),
         };
         let serve: Serve = Box::new(|_| Err(std::io::Error::other("no server in tests")));
         let mut app = App::new(&ctx, Config::default(), rx, info, serve);

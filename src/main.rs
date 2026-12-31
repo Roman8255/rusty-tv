@@ -3,6 +3,7 @@
 mod apps;
 mod controllers;
 mod files;
+mod games;
 mod icons;
 mod input;
 mod model;
