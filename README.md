@@ -69,6 +69,7 @@ CI draws these again, from made-up demo data, after every change on `main` that 
   Single apps can be locked with the same PIN (in the app's options).
 - **Gamepad and TV remote (HDMI-CEC)**, off until you switch them on. CEC needs `cec-client` from libCEC.
 - **Power:** quit, sleep, restart or shut down, a sleep timer, and starting with the computer.
+- **Equalizer** (Linux with PipeWire): ten bands and a level, in Settings.
 - **Screensaver** (a moving clock over your wallpaper photo) **and themes.**
 - **System:** shortcuts to network and display settings, the Wake-on-LAN address, and casting receivers
   (AirPlay through [UxPlay](https://github.com/FDH2/UxPlay), DLNA through `gmediarender`, if installed).
@@ -122,7 +123,7 @@ should log in as:
 
 ```sh
 git clone https://github.com/Roman8255/rusty-tv && cd rusty-tv
-packaging/kiosk/install.sh   # --eq also sets the HDMI equalizer in packaging/kiosk/hdmi-eq.conf
+packaging/kiosk/install.sh
 sudo reboot
 ```
 

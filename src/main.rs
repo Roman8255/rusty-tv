@@ -2,6 +2,7 @@
 
 mod apps;
 mod controllers;
+mod eq;
 mod files;
 mod games;
 mod icons;

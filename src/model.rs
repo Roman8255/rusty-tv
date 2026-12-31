@@ -154,6 +154,7 @@ pub struct Config {
     pub parent_pin: Option<String>,
     /// How much later than the picture the sound arrives, in milliseconds.
     pub audio_offset_ms: i32,
+    pub eq: crate::eq::Settings,
     /// App ids that open only after the parent PIN, in every profile.
     pub locked: Vec<String>,
     pub theme: usize,

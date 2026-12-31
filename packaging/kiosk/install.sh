@@ -1,8 +1,7 @@
 #!/bin/sh
 # Turns a Raspberry Pi 4 (Raspberry Pi OS / Debian 12) into a Rusty TV: run it from the repository,
 # as the user the TV should log in as. Safe to run again after `git pull`.
-#   packaging/kiosk/install.sh         everything
-#   packaging/kiosk/install.sh --eq    also the HDMI equalizer
+#   packaging/kiosk/install.sh
 set -eu
 [ "$(id -u)" != 0 ] || { echo "Run as your own user, not as root: sudo is asked for where needed." >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -41,10 +40,5 @@ sudo systemctl enable sddm
 sudo systemctl set-default graphical.target
 # Bluetooth lets a phone sign in to web apps with a passkey (the QR code).
 sudo systemctl enable --now bluetooth avahi-daemon
-
-if [ "${1:-}" = --eq ]; then
-    install -Dm644 "$here/hdmi-eq.conf" "$HOME/.config/pipewire/filter-chain.conf.d/90-hdmi-eq.conf"
-    systemctl --user enable filter-chain.service
-fi
 
 echo "Done. Reboot, or restart the TV session: sudo systemctl restart sddm"
