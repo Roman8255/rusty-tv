@@ -512,6 +512,31 @@ fn youtube_can_be_switched_to_its_computer_version() {
 }
 
 #[test]
+fn all_settings_window_toggles_and_comes_back() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    tv.press_setting("All settings");
+    assert!(tv.sees("Appearance"));
+    // Into the first section, down to the accent colour, and change it.
+    tv.app.handle_key(&ctx, Key::Right);
+    tv.app.handle_key(&ctx, Key::Down);
+    let accent = tv.app.config.accent;
+    tv.app.handle_key(&ctx, Key::Ok);
+    assert_ne!(tv.app.config.accent, accent);
+    assert!(matches!(tv.app.overlay, Some(Overlay::Settings { .. })));
+    // What a row opens closes back into the window.
+    tv.app.handle_key(&ctx, Key::Up);
+    tv.app.handle_key(&ctx, Key::Ok);
+    assert!(matches!(tv.app.overlay, Some(Overlay::Wallpaper { .. })));
+    tv.app.handle_key(&ctx, Key::Back);
+    tv.draw();
+    assert!(matches!(tv.app.overlay, Some(Overlay::Settings { .. })));
+    tv.app.handle_key(&ctx, Key::Back);
+    tv.app.handle_key(&ctx, Key::Back);
+    assert_eq!(tv.app.overlay, None);
+}
+
+#[test]
 fn recent_shows_only_the_last_two() {
     let mut tv = Tv::new();
     let ids: Vec<String> = tv.app.apps.iter().take(4).map(|a| a.id.clone()).collect();
