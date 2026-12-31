@@ -9,6 +9,7 @@ mod film;
 mod focus;
 mod games;
 mod gpu;
+mod grid;
 mod inbox;
 mod kids;
 mod library;
@@ -116,6 +117,10 @@ const TILES: &[(Tile, &str, Icon)] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Overlay {
+    /// Every app in a window; `pick` is the selected one.
+    AllApps {
+        pick: usize,
+    },
     /// All settings; `inside` tells that a setting is selected, not a section.
     Settings {
         pane: usize,
@@ -255,10 +260,11 @@ pub struct App {
     recent: Vec<usize>,
     /// Positions in `apps` of the "All apps" row.
     listed: Vec<usize>,
-    /// The settings window to reopen when what it opened is closed.
-    settings_back: Option<Overlay>,
+    /// The window to reopen when what it opened is closed.
+    back_to: Option<Overlay>,
     /// What has been typed into the settings window.
     settings_query: String,
+    grid_query: String,
     menu: Menu,
     sync: Option<sync::Calibration>,
     controllers: remotes::Controllers,
@@ -368,6 +374,7 @@ impl App {
         let overlay = match view.as_str() {
             "qr" if screenshot.is_some() => Some(Overlay::Pair { change: false }),
             "wallpaper" if screenshot.is_some() => Some(Overlay::Wallpaper { reset: false }),
+            "allapps" if screenshot.is_some() => Some(Overlay::AllApps { pick: 1 }),
             "allsettings" if screenshot.is_some() => Some(Overlay::Settings {
                 pane: 0,
                 row: 1,
@@ -391,8 +398,9 @@ impl App {
             recent: Vec::new(),
             listed: Vec::new(),
             menu: Menu::default(),
-            settings_back: None,
+            back_to: None,
             settings_query: String::new(),
+            grid_query: String::new(),
             sync: None,
             controllers: Default::default(),
             guard: Default::default(),
@@ -493,7 +501,8 @@ impl App {
         [
             2 + usize::from(self.update_card()),
             recent,
-            self.listed.len(),
+            // The "All apps" card leads the row.
+            self.listed.len() + 1,
             self.games().len(),
             self.tiles().len(),
         ]
@@ -504,11 +513,14 @@ impl App {
         let mut focus = Focus::new(self.lens());
         if self.recent.is_empty() {
             focus.row = APPS;
+            // The first app, not the card before it.
+            focus.set(APPS, 1);
         }
         focus
     }
 
     fn launch(&mut self, ctx: &Context, index: usize) {
+        self.back_to = None;
         let Some(app) = self.apps.get(index) else {
             return;
         };
@@ -669,6 +681,10 @@ impl App {
                 self.search_open_pick(ctx);
                 return;
             }
+            Some(Overlay::AllApps { .. }) => {
+                self.grid_open(ctx);
+                return;
+            }
             Some(Overlay::Settings { .. }) => {
                 self.settings_ok(ctx);
                 return;
@@ -724,8 +740,9 @@ impl App {
                     self.follow = true;
                 }
             }
+            APPS if col == 0 => self.open_grid(),
             APPS => {
-                if let Some(&index) = self.listed.get(col) {
+                if let Some(&index) = self.listed.get(col - 1) {
                     self.launch(ctx, index);
                 }
             }
@@ -811,7 +828,7 @@ impl App {
         let col = self.focus.col();
         match self.focus.row {
             RECENT => self.recent.get(col).copied(),
-            APPS => self.listed.get(col).copied(),
+            APPS => col.checked_sub(1).and_then(|i| self.listed.get(i).copied()),
             _ => None,
         }
     }
@@ -926,6 +943,9 @@ impl App {
             }
             return;
         }
+        if let Some(Overlay::AllApps { .. }) = self.overlay {
+            return self.grid_direction(ctx, dir);
+        }
         if let Some(Overlay::Settings { .. }) = self.overlay {
             return match dir {
                 Dir::Left => self.settings_move(-1, 0),
@@ -937,7 +957,7 @@ impl App {
         match &mut self.overlay {
             Some(Overlay::Ambient(_)) => {}
             // Moved above.
-            Some(Overlay::Settings { .. }) => {}
+            Some(Overlay::Settings { .. } | Overlay::AllApps { .. }) => {}
             Some(Overlay::Update { yes }) => match dir {
                 Dir::Left => *yes = false,
                 Dir::Right => *yes = true,
@@ -975,7 +995,7 @@ impl App {
     }
 
     fn go_home(&mut self) {
-        self.settings_back = None;
+        self.back_to = None;
         self.overlay = None;
         self.focus = self.home_focus();
         self.scroll_x.iter_mut().for_each(|x| x.target = 0.0);
@@ -984,6 +1004,10 @@ impl App {
     }
 
     fn handle_key(&mut self, ctx: &Context, key: Key) {
+        if let Some(Overlay::AllApps { .. }) = self.overlay {
+            self.grid_key(ctx, key);
+            return self.reopen();
+        }
         if self.overlay == Some(Overlay::Sync) {
             return self.sync_key(ctx, key);
         }
@@ -1127,6 +1151,7 @@ impl App {
                         self.overlay = Some(Overlay::Pin(entry));
                     }
                     Some(Overlay::Settings { .. }) => self.settings_type(&text),
+                    Some(Overlay::AllApps { .. }) => self.grid_type(&text),
                     None => self.open_search(&text),
                     Some(_) => {}
                 },
@@ -1161,7 +1186,7 @@ impl App {
             self.apps.extend(found);
             self.refresh_apps();
             // Start on the recent row if the scan is what made it appear.
-            if self.focus.row == APPS && self.focus.col() == 0 && !self.recent.is_empty() {
+            if self.focus.row == APPS && self.focus.col() <= 1 && !self.recent.is_empty() {
                 self.focus.set(RECENT, 0);
             }
             self.follow = true;
@@ -1185,7 +1210,8 @@ impl App {
         use egui::Key as K;
         let searching = self.overlay == Some(Overlay::Search);
         let settings = matches!(self.overlay, Some(Overlay::Settings { .. }));
-        if searching || settings || matches!(self.overlay, Some(Overlay::Pin(_))) {
+        let grid = matches!(self.overlay, Some(Overlay::AllApps { .. }));
+        if searching || settings || grid || matches!(self.overlay, Some(Overlay::Pin(_))) {
             let typed: String = ctx.input(|i| {
                 i.events
                     .iter()
@@ -1199,7 +1225,9 @@ impl App {
                 entry.type_text(&typed);
                 self.overlay = Some(Overlay::Pin(entry));
             } else if !typed.is_empty() {
-                if settings {
+                if grid {
+                    self.grid_type(&typed);
+                } else if settings {
                     self.settings_type(&typed);
                 } else {
                     self.search_type(&typed);
@@ -1256,6 +1284,21 @@ impl App {
                 continue;
             }
             // Letters and Space are text here, not shortcuts.
+            if let Some(Overlay::AllApps { .. }) = self.overlay {
+                let key = match key {
+                    K::ArrowUp => Key::Up,
+                    K::ArrowDown => Key::Down,
+                    K::ArrowLeft => Key::Left,
+                    K::ArrowRight => Key::Right,
+                    K::Enter if !repeat => Key::Ok,
+                    K::Backspace => Key::Backspace,
+                    K::Escape => Key::Back,
+                    K::Tab if !repeat => Key::Tab,
+                    _ => continue,
+                };
+                self.handle_key(ctx, key);
+                continue;
+            }
             if let Some(Overlay::Settings { .. }) = self.overlay {
                 match key {
                     K::ArrowUp => self.step(ctx, Dir::Up),
@@ -1532,6 +1575,7 @@ impl App {
             Overlay::Search => self.paint_search(&p, &l),
             Overlay::Switcher => self.paint_switcher(&p, &l),
             Overlay::Menu => self.paint_menu(&p, &l),
+            Overlay::AllApps { pick } => self.paint_grid(&p, &l, pick),
             Overlay::Settings { pane, row, inside } => {
                 self.paint_settings(&p, &l, pane, row, inside)
             }
@@ -1602,6 +1646,9 @@ impl App {
         }
         if self.overlay == Some(Overlay::Switcher) {
             return self.switcher_pointer(ctx, l, pos, clicked);
+        }
+        if let Some(Overlay::AllApps { .. }) = self.overlay {
+            return self.grid_pointer(ctx, l, pos, clicked, right);
         }
         if let Some(Overlay::Settings { .. }) = self.overlay {
             return self.settings_pointer(ctx, l, pos, clicked);
@@ -1846,68 +1893,24 @@ impl App {
                 p.circle_filled(rect.center(), 15.0 * s, self.accent());
             }
             self.setting_label(tile)
+        } else if row == APPS && col == 0 {
+            let lift = (36.0 * grow) as u8;
+            let back = Color32::from_rgb(52 + lift, 53 + lift, 70 + lift);
+            draw::fill(p, rect, corner, back);
+            for i in 0..9 {
+                let at = vec2((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0) * 24.0 * s;
+                let square = Rect::from_center_size(rect.center() + at, vec2(16.0, 16.0) * s);
+                draw::fill(p, square, 4.0 * s, white(225));
+            }
+            "All apps".to_string()
         } else {
             let index = if row == RECENT {
                 self.recent[col]
             } else {
-                self.listed[col]
+                self.listed[col - 1]
             };
-            let app = &self.apps[index];
-            let brand = brand(&app.id);
-            let picture = self.icons.get(&app.id);
-            let service = apps::service_color(&app.id);
-            let color = match brand {
-                Some(Icon::Voyo) => Color32::from_rgb(122, 60, 230),
-                Some(Icon::Fire) => Color32::from_rgb(120, 48, 24),
-                Some(Icon::Rain) => Color32::from_rgb(44, 62, 104),
-                Some(Icon::Waterfall) => Color32::from_rgb(28, 104, 120),
-                Some(_) => Color32::from_rgb(38, 38, 44),
-                None if service.is_some() => {
-                    let [r, g, b] = service.unwrap_or_default();
-                    Color32::from_rgb(r, g, b)
-                }
-                None if picture.is_some() => Color32::from_rgb(62, 64, 82),
-                None => tile_color(&app.name),
-            };
-            draw::gradient(p, rect, corner, self.gradient.id(), color);
-            let initial = app
-                .name
-                .chars()
-                .next()
-                .map(|c| c.to_uppercase().to_string());
-            if let Some(brand) = brand {
-                draw::icon(p, rect.center(), 80.0 * s * (1.0 + 0.09 * grow), brand);
-            } else if service.is_some() {
-                draw::text(
-                    p,
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    &app.name,
-                    30.0 * s * (1.0 + 0.09 * grow),
-                    white(240),
-                    rect.width() - 16.0 * s,
-                );
-            } else if let Some(picture) = picture {
-                let side = rect.height() * 0.74;
-                let area = Rect::from_center_size(rect.center(), vec2(side, side));
-                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                p.image(picture.id(), area, uv, Color32::WHITE);
-            } else {
-                draw::text(
-                    p,
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    initial.as_deref().unwrap_or("?"),
-                    56.0 * s,
-                    white(235),
-                    rect.width(),
-                );
-            }
-            if self.config.favorites.contains(&app.id) {
-                let at = rect.right_top() + vec2(-18.0, 18.0) * s;
-                p.circle_filled(at, 7.0 * s, self.accent());
-            }
-            app.name.clone()
+            self.paint_face(p, rect, s, index, grow);
+            self.apps[index].name.clone()
         };
         draw::outline(p, rect, corner, 1.0, white(28));
         if grow > 0.0 {
@@ -1923,6 +1926,66 @@ impl App {
             if grow > 0.5 { TEXT } else { white(175) },
             l.tile.x,
         );
+    }
+
+    /// The coloured card of an app with its logo; `s` scales what is on it.
+    fn paint_face(&self, p: &egui::Painter, rect: Rect, s: f32, index: usize, grow: f32) {
+        let corner = 18.0 * s;
+        let app = &self.apps[index];
+        let brand = brand(&app.id);
+        let picture = self.icons.get(&app.id);
+        let service = apps::service_color(&app.id);
+        let color = match brand {
+            Some(Icon::Voyo) => Color32::from_rgb(122, 60, 230),
+            Some(Icon::Fire) => Color32::from_rgb(120, 48, 24),
+            Some(Icon::Rain) => Color32::from_rgb(44, 62, 104),
+            Some(Icon::Waterfall) => Color32::from_rgb(28, 104, 120),
+            Some(_) => Color32::from_rgb(38, 38, 44),
+            None if service.is_some() => {
+                let [r, g, b] = service.unwrap_or_default();
+                Color32::from_rgb(r, g, b)
+            }
+            None if picture.is_some() => Color32::from_rgb(62, 64, 82),
+            None => tile_color(&app.name),
+        };
+        draw::gradient(p, rect, corner, self.gradient.id(), color);
+        let initial = app
+            .name
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string());
+        if let Some(brand) = brand {
+            draw::icon(p, rect.center(), 80.0 * s * (1.0 + 0.09 * grow), brand);
+        } else if service.is_some() {
+            draw::text(
+                p,
+                rect.center(),
+                Align2::CENTER_CENTER,
+                &app.name,
+                30.0 * s * (1.0 + 0.09 * grow),
+                white(240),
+                rect.width() - 16.0 * s,
+            );
+        } else if let Some(picture) = picture {
+            let side = rect.height() * 0.74;
+            let area = Rect::from_center_size(rect.center(), vec2(side, side));
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(picture.id(), area, uv, Color32::WHITE);
+        } else {
+            draw::text(
+                p,
+                rect.center(),
+                Align2::CENTER_CENTER,
+                initial.as_deref().unwrap_or("?"),
+                56.0 * s,
+                white(235),
+                rect.width(),
+            );
+        }
+        if self.config.favorites.contains(&app.id) {
+            let at = rect.right_top() + vec2(-18.0, 18.0) * s;
+            p.circle_filled(at, 7.0 * s, self.accent());
+        }
     }
 
     /// Stands in the recent row until something has been opened.
@@ -1969,7 +2032,7 @@ impl App {
             }
             let title = match row {
                 RECENT => "Recent",
-                APPS => "All apps",
+                APPS => "Apps",
                 GAMES => "Games",
                 _ => "Settings",
             };
@@ -2078,6 +2141,7 @@ impl App {
             | Overlay::Switcher
             | Overlay::Menu
             | Overlay::Settings { .. }
+            | Overlay::AllApps { .. }
             | Overlay::Pin(_)
             | Overlay::Sync
             | Overlay::Eq
@@ -2196,7 +2260,7 @@ impl eframe::App for App {
         self.poll_updates(ctx);
         self.drain_remote(ctx);
         self.drain_controllers(ctx);
-        self.return_to_settings();
+        self.reopen();
         self.sleep_timer(ctx);
         self.tick_saver(ctx);
         self.tick_ambient(ctx);
