@@ -135,6 +135,7 @@ const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[
         "https://www.disneyplus.com",
         [17, 60, 207],
     ),
+    ("hbomax", "HBO Max", "https://www.hbomax.com", [86, 30, 170]),
 ];
 
 /// The tile colour of one of `SERVICES`.

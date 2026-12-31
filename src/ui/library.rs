@@ -198,6 +198,7 @@ mod tests {
                 "Antik TV",
                 "O2 TV",
                 "Disney+",
+                "HBO Max",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
