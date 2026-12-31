@@ -444,6 +444,7 @@ impl App {
         if offset != 0 && !model::demo() {
             std::thread::spawn(move || crate::sync::apply(offset));
         }
+        apps::choose_versions(&mut app.apps, &app.config.desktop_apps);
         app.refresh_apps();
         app.focus = app.home_focus();
         if app.screenshot.is_some() && view == "search" {

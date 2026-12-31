@@ -493,6 +493,25 @@ fn a_tap_that_moves_presses_and_releases_at_once_clicks() {
 }
 
 #[test]
+fn youtube_can_be_switched_to_its_computer_version() {
+    let mut tv = Tv::new();
+    let address = |tv: &Tv| {
+        let app = tv.app.apps.iter().find(|a| a.id == "web:youtube").unwrap();
+        match &app.target {
+            apps::Target::Web(url) => url.clone(),
+            _ => unreachable!(),
+        }
+    };
+    assert!(address(&tv).ends_with("/tv"));
+    let ctx = eframe::egui::Context::default();
+    let switch = super::menu::Action::SwitchVersion("web:youtube".to_string());
+    tv.app.run_action(&ctx, switch.clone());
+    assert!(!address(&tv).ends_with("/tv"));
+    tv.app.run_action(&ctx, switch);
+    assert!(address(&tv).ends_with("/tv"));
+}
+
+#[test]
 fn recent_shows_only_the_last_two() {
     let mut tv = Tv::new();
     let ids: Vec<String> = tv.app.apps.iter().take(4).map(|a| a.id.clone()).collect();

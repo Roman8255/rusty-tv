@@ -151,6 +151,29 @@ pub fn service_color(id: &str) -> Option<[u8; 3]> {
     SERVICES.iter().find(|s| s.0 == key).map(|s| s.3)
 }
 
+/// Apps with a second face: id, name, address for a television, address for a
+/// computer. The television one is used unless the settings say otherwise.
+pub const VERSIONS: &[(&str, &str, &str, &str)] = &[(
+    "web:youtube",
+    "YouTube",
+    YOUTUBE_TV,
+    "https://www.youtube.com",
+)];
+
+/// Points every app with two versions at the chosen one.
+pub fn choose_versions(apps: &mut [AppEntry], desktop: &[String]) {
+    for app in apps {
+        if let Some(&(id, _, tv, computer)) = VERSIONS.iter().find(|v| v.0 == app.id) {
+            let url = if desktop.iter().any(|d| d == id) {
+                computer
+            } else {
+                tv
+            };
+            app.target = Target::Web(url.to_string());
+        }
+    }
+}
+
 pub fn builtin() -> Vec<AppEntry> {
     [
         ("games", "Hry", "games:"),
