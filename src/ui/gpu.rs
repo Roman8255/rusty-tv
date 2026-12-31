@@ -1,5 +1,6 @@
 //! Draws the scenes with shaders: what never changes once, what moves at a lower resolution,
-//! and a last pass that puts the two on the screen.
+//! a pass that puts the two together, and a plain copy of that to the screen. A small
+//! graphics chip can then work on far fewer pixels than the TV has.
 use crate::ambient::Scene;
 use eframe::egui::{self, Rect};
 use eframe::egui_glow::{self, glow, ShaderVersion};
@@ -25,11 +26,13 @@ void main() {
     OUT = still(p);
 #elif PASS == 1
     OUT = moving(p);
-#else
+#elif PASS == 2
     vec3 c = combine(p, TEXTURE(u_still, v_uv).rgb, TEXTURE(u_moving, v_uv));
     // A grain of noise keeps dark gradients from banding.
     c += (TEXTURE(u_noise, gl_FragCoord.xy / 256.0).g - 0.5) / 160.0;
-    OUT = vec4(c * u_fade, u_fade);
+    OUT = vec4(c, 1.0);
+#else
+    OUT = vec4(TEXTURE(u_still, v_uv).rgb * u_fade, u_fade);
 #endif
 }";
 
@@ -59,7 +62,10 @@ struct State {
     noise: glow::Texture,
     still: Target,
     moving: Target,
-    programs: [Option<[Program; 3]>; 3],
+    composed: Target,
+    /// Frames drawn since the moment, to say how fast it goes.
+    drawn: (u32, std::time::Instant),
+    programs: [Option<[Program; 4]>; 3],
     broken: [bool; 3],
     /// The scene and size the still picture was painted for.
     painted: Option<(usize, [i32; 2])>,
@@ -72,6 +78,8 @@ pub struct Shot {
     pub fade: f32,
     /// Height the moving parts are drawn at; less is cheaper and softer.
     pub detail: i32,
+    /// Height the whole picture is put together at, before it fills the screen.
+    pub size: i32,
 }
 
 /// Where each spark is and how bright: x, y, strength.
@@ -264,6 +272,8 @@ impl State {
             noise,
             still: empty()?,
             moving: empty()?,
+            composed: empty()?,
+            drawn: (0, std::time::Instant::now()),
             programs: [None, None, None],
             broken: [false; 3],
             painted: None,
@@ -287,7 +297,7 @@ impl State {
         }
         if self.programs[index].is_none() {
             let build = |pass| compile(gl, self.version, SCENES[index], pass);
-            match (|| Ok::<_, String>([build(0)?, build(1)?, build(2)?]))() {
+            match (|| Ok::<_, String>([build(0)?, build(1)?, build(2)?, build(3)?]))() {
                 Ok(programs) => self.programs[index] = Some(programs),
                 Err(error) => {
                     self.broken[index] = true;
@@ -295,9 +305,10 @@ impl State {
                 }
             }
         }
-        let low = shot.detail.min(height);
-        let sizes = [[width, height], [width * low / height, low]];
-        for (target, size) in [&mut self.still, &mut self.moving].into_iter().zip(sizes) {
+        let at = |rows: i32| [width * rows.min(height) / height, rows.min(height)];
+        let sizes = [at(shot.size), at(shot.detail), at(shot.size)];
+        let targets = [&mut self.still, &mut self.moving, &mut self.composed];
+        for (target, size) in targets.into_iter().zip(sizes) {
             if target.size != size {
                 fill(gl, target.texture, size, None);
                 target.size = size;
@@ -353,15 +364,35 @@ impl State {
         into(self.moving);
         run(&programs[1]);
 
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.moving.texture));
+        into(self.composed);
+        run(&programs[2]);
+
         gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
         gl.viewport(left, bottom, width, height);
         gl.enable(glow::SCISSOR_TEST);
         gl.enable(glow::BLEND);
         gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
-        gl.active_texture(glow::TEXTURE2);
-        gl.bind_texture(glow::TEXTURE_2D, Some(self.moving.texture));
-        run(&programs[2]);
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.composed.texture));
+        run(&programs[3]);
         gl.active_texture(glow::TEXTURE0);
+
+        // Into the log, so that a slow machine can be told from a fast one.
+        self.drawn.0 += 1;
+        let spent = self.drawn.1.elapsed().as_secs_f32();
+        if spent > 5.0 {
+            // After a pause the count says nothing.
+            if spent < 7.0 {
+                eprintln!(
+                    "Scene {}: {:.0} frames a second",
+                    shot.scene.name(),
+                    self.drawn.0 as f32 / spent
+                );
+            }
+            self.drawn = (0, std::time::Instant::now());
+        }
         Ok(())
     }
 }

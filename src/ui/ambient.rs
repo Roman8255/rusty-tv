@@ -89,21 +89,19 @@ impl App {
                 0.0
             };
         let screen = l.screen;
-        // A Raspberry Pi draws the soft, moving parts smaller.
-        let detail = if cfg!(target_os = "linux") && cfg!(not(target_arch = "x86_64")) {
-            450
+        // A Raspberry Pi works on fewer pixels and lets the screen stretch them.
+        // Rain has nearly everything moving, so its moving parts are the picture.
+        let (size, detail) = if cfg!(target_os = "linux") && cfg!(not(target_arch = "x86_64")) {
+            (720, if scene == Scene::Rain { 480 } else { 320 })
         } else {
-            900
+            (2160, 1080)
         };
         let shot = gpu::Shot {
             scene,
             time: (t % 3600.0) as f32,
             fade,
-            detail: if scene == Scene::Rain {
-                detail * 6 / 5
-            } else {
-                detail
-            },
+            detail,
+            size,
         };
         p.add(gpu::paint(self.ambient.gpu.clone(), screen, shot));
         if now - self.ambient.since < HINT && self.screenshot.is_none() {
