@@ -17,6 +17,7 @@ mod power;
 mod remotes;
 mod saver;
 mod search;
+mod settings;
 mod switcher;
 mod sync;
 mod system;
@@ -55,6 +56,8 @@ const SCREENSHOT_AFTER: u32 = 60;
 /// One card of the Settings row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tile {
+    /// Opens the window with all of them.
+    All,
     PhoneRemote,
     Wallpaper,
     Accent,
@@ -83,6 +86,7 @@ enum Tile {
 }
 
 const TILES: &[(Tile, &str, Icon)] = &[
+    (Tile::All, "All settings", Icon::Scale),
     (Tile::PhoneRemote, "Phone remote", Icon::Remote),
     (Tile::Wallpaper, "Wallpaper", Icon::Picture),
     (Tile::Accent, "Accent color", Icon::Color),
@@ -112,6 +116,12 @@ const TILES: &[(Tile, &str, Icon)] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Overlay {
+    /// All settings; `inside` tells that a setting is selected, not a section.
+    Settings {
+        pane: usize,
+        row: usize,
+        inside: bool,
+    },
     /// `change` tells that "Change PIN" is selected rather than "Close".
     Pair {
         change: bool,
@@ -245,6 +255,8 @@ pub struct App {
     recent: Vec<usize>,
     /// Positions in `apps` of the "All apps" row.
     listed: Vec<usize>,
+    /// The settings window to reopen when what it opened is closed.
+    settings_back: Option<Overlay>,
     menu: Menu,
     sync: Option<sync::Calibration>,
     controllers: remotes::Controllers,
@@ -354,6 +366,11 @@ impl App {
         let overlay = match view.as_str() {
             "qr" if screenshot.is_some() => Some(Overlay::Pair { change: false }),
             "wallpaper" if screenshot.is_some() => Some(Overlay::Wallpaper { reset: false }),
+            "allsettings" if screenshot.is_some() => Some(Overlay::Settings {
+                pane: 0,
+                row: 1,
+                inside: true,
+            }),
             "update" if screenshot.is_some() => Some(Overlay::Update { yes: true }),
             scene if screenshot.is_some() => Scene::from_key(scene).map(Overlay::Ambient),
             _ => None,
@@ -372,6 +389,7 @@ impl App {
             recent: Vec::new(),
             listed: Vec::new(),
             menu: Menu::default(),
+            settings_back: None,
             sync: None,
             controllers: Default::default(),
             guard: Default::default(),
@@ -648,6 +666,10 @@ impl App {
                 self.search_open_pick(ctx);
                 return;
             }
+            Some(Overlay::Settings { .. }) => {
+                self.settings_ok(ctx);
+                return;
+            }
             Some(Overlay::Switcher) => {
                 self.switcher_ok(ctx);
                 return;
@@ -718,6 +740,7 @@ impl App {
     fn open_tile(&mut self, ctx: &Context, tile: Tile) {
         let config = &mut self.config;
         match tile {
+            Tile::All => return self.open_settings(),
             Tile::PhoneRemote => {
                 self.overlay = Some(Overlay::Pair { change: false });
                 return;
@@ -854,6 +877,14 @@ impl App {
 
     fn setting_label(&self, index: usize) -> String {
         let (tile, name, _) = TILES[index];
+        match self.setting_value(tile) {
+            Some(value) => format!("{name}: {value}"),
+            None => name.to_string(),
+        }
+    }
+
+    /// What a setting is set to; `None` for those that only open something.
+    fn setting_value(&self, tile: Tile) -> Option<String> {
         let c = &self.config;
         let on = |yes: bool| if yes { "On" } else { "Off" };
         let value = match tile {
@@ -878,9 +909,9 @@ impl App {
             Tile::Screensaver => format!("{} min", c.screensaver),
             Tile::SleepTimer if self.sleep_minutes == 0 => "Off".to_string(),
             Tile::SleepTimer => format!("{} min", self.sleep_minutes),
-            _ => return name.to_string(),
+            _ => return None,
         };
-        format!("{name}: {value}")
+        Some(value)
     }
 
     fn step(&mut self, ctx: &Context, dir: Dir) {
@@ -892,8 +923,18 @@ impl App {
             }
             return;
         }
+        if let Some(Overlay::Settings { .. }) = self.overlay {
+            return match dir {
+                Dir::Left => self.settings_move(-1, 0),
+                Dir::Right => self.settings_move(1, 0),
+                Dir::Up => self.settings_move(0, -1),
+                Dir::Down => self.settings_move(0, 1),
+            };
+        }
         match &mut self.overlay {
             Some(Overlay::Ambient(_)) => {}
+            // Moved above.
+            Some(Overlay::Settings { .. }) => {}
             Some(Overlay::Update { yes }) => match dir {
                 Dir::Left => *yes = false,
                 Dir::Right => *yes = true,
@@ -931,6 +972,7 @@ impl App {
     }
 
     fn go_home(&mut self) {
+        self.settings_back = None;
         self.overlay = None;
         self.focus = self.home_focus();
         self.scroll_x.iter_mut().for_each(|x| x.target = 0.0);
@@ -968,7 +1010,7 @@ impl App {
             Key::Left => self.step(ctx, Dir::Left),
             Key::Right => self.step(ctx, Dir::Right),
             Key::Ok | Key::Space => self.activate(ctx),
-            Key::Back | Key::Backspace => self.overlay = None,
+            Key::Back | Key::Backspace => self.settings_leave(),
             Key::Home => self.go_home(),
             Key::Tab => self.open_switcher(),
             // Sent straight to the system by `drain_remote`.
@@ -1460,6 +1502,9 @@ impl App {
             Overlay::Search => self.paint_search(&p, &l),
             Overlay::Switcher => self.paint_switcher(&p, &l),
             Overlay::Menu => self.paint_menu(&p, &l),
+            Overlay::Settings { pane, row, inside } => {
+                self.paint_settings(&p, &l, pane, row, inside)
+            }
             Overlay::Pin(entry) => self.paint_pin(&p, &l, entry),
             Overlay::Sync => self.paint_sync(&p, &l),
             Overlay::Eq => self.paint_eq(&p, &l),
@@ -1527,6 +1572,9 @@ impl App {
         }
         if self.overlay == Some(Overlay::Switcher) {
             return self.switcher_pointer(ctx, l, pos, clicked);
+        }
+        if let Some(Overlay::Settings { .. }) = self.overlay {
+            return self.settings_pointer(ctx, l, pos, clicked);
         }
         if self.overlay == Some(Overlay::Menu) {
             return self.menu_pointer(ctx, l, pos, clicked);
@@ -1999,6 +2047,7 @@ impl App {
             Overlay::Search
             | Overlay::Switcher
             | Overlay::Menu
+            | Overlay::Settings { .. }
             | Overlay::Pin(_)
             | Overlay::Sync
             | Overlay::Eq
@@ -2117,6 +2166,7 @@ impl eframe::App for App {
         self.poll_updates(ctx);
         self.drain_remote(ctx);
         self.drain_controllers(ctx);
+        self.return_to_settings();
         self.sleep_timer(ctx);
         self.tick_saver(ctx);
         self.tick_ambient(ctx);
