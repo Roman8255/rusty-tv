@@ -13,6 +13,7 @@ mod server;
 mod sync;
 mod system;
 mod ui;
+mod update;
 #[cfg(target_os = "linux")]
 mod volume;
 #[cfg(target_os = "linux")]
@@ -37,6 +38,11 @@ fn icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result {
+    // Also how an update checks that a downloaded program runs at all.
+    if std::env::args().any(|a| a == "--version") {
+        println!("rusty-tv {}", update::CURRENT);
+        return Ok(());
+    }
     let fullscreen = std::env::args().any(|a| a == "--fullscreen")
         || (!model::demo() && model::Config::load().start_fullscreen);
     #[allow(unused_mut)]
@@ -56,7 +62,7 @@ fn main() -> eframe::Result {
     if wayland::display().is_some() {
         options.glow_options.vsync = false;
     }
-    eframe::run_native(
+    let result = eframe::run_native(
         "Rusty TV",
         options,
         Box::new(|cc| {
@@ -92,5 +98,7 @@ fn main() -> eframe::Result {
                 serve,
             )))
         }),
-    )
+    );
+    update::restart();
+    result
 }

@@ -484,3 +484,26 @@ fn a_screen_scaled_up_threefold_still_fits() {
     );
     assert!(small.tile.x / small.screen.width() <= normal.tile.x / normal.screen.width());
 }
+
+#[test]
+fn an_update_is_offered_at_the_top_right() {
+    let mut tv = Tv::new();
+    tv.app.updates = super::update::Updates::sample();
+    let title = "Rusty TV 9.9.9 is out".to_string();
+    assert!(tv.draw().contains(&title));
+    // It waits to be selected: the focus has not moved.
+    assert_ne!(tv.app.focus.row, TOP);
+    let ctx = tv.ctx.clone();
+    tv.app.focus.set(TOP, 0);
+    for key in [Key::Right, Key::Right, Key::Ok] {
+        tv.app.handle_key(&ctx, key);
+    }
+    assert_eq!(tv.app.overlay, Some(Overlay::Update { yes: true }));
+    assert!(tv.draw().iter().any(|t| t == "Update now"));
+    // Later takes the card away and leaves the selection on something that exists.
+    tv.app.handle_key(&ctx, Key::Left);
+    tv.app.handle_key(&ctx, Key::Ok);
+    assert_eq!(tv.app.overlay, None);
+    assert!(!tv.draw().contains(&title));
+    assert_eq!((tv.app.focus.row, tv.app.focus.col()), (TOP, 1));
+}

@@ -131,6 +131,8 @@ pub struct Config {
     /// Everything jumps instead of gliding.
     pub no_animations: bool,
     pub start_fullscreen: bool,
+    /// No asking GitHub for newer releases.
+    pub no_update_check: bool,
     /// Port of the web remote; 0 means `DEFAULT_PORT`.
     pub port: u16,
     /// App ids shown first, in this order.

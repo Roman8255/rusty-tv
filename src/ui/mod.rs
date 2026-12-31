@@ -17,6 +17,7 @@ mod search;
 mod switcher;
 mod sync;
 mod system;
+mod update;
 mod wallpaper;
 
 use crate::apps::{self, AppEntry};
@@ -71,6 +72,7 @@ enum Tile {
     Autostart,
     SleepTimer,
     Power,
+    Updates,
 }
 
 const TILES: &[(Tile, &str, Icon)] = &[
@@ -97,6 +99,7 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::Autostart, "Start with computer", Icon::Start),
     (Tile::SleepTimer, "Sleep timer", Icon::Clock),
     (Tile::Power, "Power", Icon::Power),
+    (Tile::Updates, "Updates", Icon::Recent),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +114,10 @@ enum Overlay {
     Pin(kids::Entry),
     Sync,
     Eq,
+    /// `yes` tells that the right button, the action, is selected.
+    Update {
+        yes: bool,
+    },
     /// `reset` tells which of the two buttons is selected.
     Wallpaper {
         reset: bool,
@@ -266,6 +273,7 @@ pub struct App {
     running: Vec<(String, Process)>,
 
     hub_focused: bool,
+    updates: update::Updates,
     /// When the last frame began, to pace frames where there is no vsync.
     #[cfg(target_os = "linux")]
     last_frame: std::time::Instant,
@@ -335,6 +343,7 @@ impl App {
         let overlay = match view.as_str() {
             "qr" if screenshot.is_some() => Some(Overlay::Pair { change: false }),
             "wallpaper" if screenshot.is_some() => Some(Overlay::Wallpaper { reset: false }),
+            "update" if screenshot.is_some() => Some(Overlay::Update { yes: true }),
             _ => None,
         };
         let loading = config
@@ -379,6 +388,11 @@ impl App {
             pick: Glide::default(),
             running: Vec::new(),
             hub_focused: true,
+            updates: if screenshot.is_some() && view.starts_with("update") {
+                update::Updates::sample()
+            } else {
+                Default::default()
+            },
             #[cfg(target_os = "linux")]
             last_frame: std::time::Instant::now(),
             injector: None,
@@ -403,6 +417,7 @@ impl App {
             wheel: None,
         };
         app.apply_controllers(&ctx);
+        app.start_updates(&ctx);
         // The sound system forgets the offset when the computer restarts.
         if app.config.eq.on {
             if let Err(error) = app.eq_filter.apply(&app.config.eq) {
@@ -436,9 +451,9 @@ impl App {
         } else {
             self.recent.len().max(1)
         };
-        // The top bar holds the search and the address buttons.
+        // The top bar holds the search and the address buttons, and the update card when there is one.
         [
-            2,
+            2 + usize::from(self.update_card()),
             recent,
             self.listed.len(),
             self.games().len(),
@@ -618,6 +633,10 @@ impl App {
                 self.change_pin(ctx);
                 return;
             }
+            Some(Overlay::Update { yes }) => {
+                self.update_ok(yes);
+                return;
+            }
             Some(Overlay::Wallpaper { reset: true }) => {
                 self.loading = None;
                 self.wallpaper = None;
@@ -635,7 +654,8 @@ impl App {
         let col = self.focus.col();
         match self.focus.row {
             TOP if col == 0 => self.open_search(""),
-            TOP => self.overlay = Some(Overlay::Pair { change: false }),
+            TOP if col == 1 => self.overlay = Some(Overlay::Pair { change: false }),
+            TOP => self.open_update(),
             RECENT => {
                 if let Some(&index) = self.recent.get(col) {
                     self.launch(ctx, index);
@@ -680,6 +700,7 @@ impl App {
             Tile::Autostart => return self.toggle_autostart(ctx),
             Tile::SleepTimer => return self.open_sleep_timer(),
             Tile::Power => return self.open_power(),
+            Tile::Updates => return self.open_update(),
             Tile::Accent => config.accent = (config.accent + 1) % ACCENTS.len(),
             Tile::Size => {
                 let now = if config.scale == 0 { 100 } else { config.scale };
@@ -810,6 +831,7 @@ impl App {
             Tile::AudioOffset => format!("{:+} ms", c.audio_offset_ms),
             Tile::Equalizer => on(c.eq.on).to_string(),
             Tile::Autostart => on(c.autostart).to_string(),
+            Tile::Updates => self.update_label(),
             Tile::Gamepad => on(c.gamepad).to_string(),
             Tile::Profile => (c.profile + 1).to_string(),
             Tile::Kids => on(c.kids).to_string(),
@@ -826,6 +848,11 @@ impl App {
 
     fn step(&mut self, dir: Dir) {
         match &mut self.overlay {
+            Some(Overlay::Update { yes }) => match dir {
+                Dir::Left => *yes = false,
+                Dir::Right => *yes = true,
+                _ => {}
+            },
             Some(Overlay::Wallpaper { reset }) => match dir {
                 Dir::Left => *reset = false,
                 Dir::Right => *reset = true,
@@ -1371,6 +1398,7 @@ impl App {
             Overlay::Pin(entry) => self.paint_pin(&p, &l, entry),
             Overlay::Sync => self.paint_sync(&p, &l),
             Overlay::Eq => self.paint_eq(&p, &l),
+            Overlay::Update { yes } => self.paint_update_panel(&p, &l, yes),
             other => self.paint_overlay(&p, &l, other),
         }
     }
@@ -1447,6 +1475,7 @@ impl App {
                 let on = other.contains(pos);
                 self.overlay = Some(match overlay {
                     Overlay::Wallpaper { .. } => Overlay::Wallpaper { reset: on },
+                    Overlay::Update { .. } => Overlay::Update { yes: on },
                     _ => Overlay::Pair { change: on },
                 });
                 if clicked {
@@ -1463,6 +1492,8 @@ impl App {
             Some((TOP, 0))
         } else if self.address_rect(l).contains(pos) {
             Some((TOP, 1))
+        } else if self.update_card() && self.update_card_rect(l).contains(pos) {
+            Some((TOP, 2))
         } else if pos.y < l.screen.top() + l.top {
             None
         } else {
@@ -1879,7 +1910,8 @@ impl App {
             | Overlay::Menu
             | Overlay::Pin(_)
             | Overlay::Sync
-            | Overlay::Eq => {}
+            | Overlay::Eq
+            | Overlay::Update { .. } => {}
             Overlay::Pair { change } => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(
@@ -1990,6 +2022,7 @@ impl eframe::App for App {
         }
         self.hub_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         self.poll_workers(ctx);
+        self.poll_updates(ctx);
         self.drain_remote(ctx);
         self.drain_controllers(ctx);
         self.sleep_timer(ctx);
@@ -2032,6 +2065,7 @@ impl App {
         self.paint_background(&painter, layout.screen);
         self.paint_rows(&painter, &layout, rows);
         self.paint_top_bar(&ctx, &painter, &layout);
+        self.paint_update_card(&painter, &layout);
         self.paint_popup(&painter, &layout);
         self.paint_saver(&ctx, &painter, &layout);
         // Above the screensaver: the sleep timer's warning must be seen.
