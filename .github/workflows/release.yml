@@ -49,3 +49,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Rusty TV $GITHUB_REF_NAME"
+
+  # Installs what was just published the way the README tells users to.
+  installers:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install.sh
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libasound2
+          fi
+          RUSTY_TV_VERSION="${GITHUB_REF_NAME#v}" sh install.sh
+          test "$("$HOME/.local/bin/rusty-tv" --version)" = "rusty-tv ${GITHUB_REF_NAME#v}"
+      - name: install.ps1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:RUSTY_TV_VERSION = $env:GITHUB_REF_NAME.TrimStart('v')
+          ./install.ps1
+          $said = (& "$env:LOCALAPPDATA\Programs\rusty-tv\rusty-tv.exe" --version | Out-String).Trim()
+          if ($said -ne "rusty-tv $env:RUSTY_TV_VERSION") { throw "unexpected: $said" }
