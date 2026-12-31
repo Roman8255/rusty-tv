@@ -129,8 +129,13 @@ sudo reboot
 
 It installs what is needed, builds Rusty TV and sets the Pi to start it alone on the screen. What it sets up:
 every app opens fullscreen, an AirPlay receiver for mirroring from iPhone, iPad and Mac (no PIN: anyone on your
-network can mirror to the TV), Bluetooth for passkey sign-in, and video settings for Chromium: no GPU compositing
-(under X11 it drops half the frames of a Full HD video) and H.264 at up to 30 fps on YouTube. To update: `git pull`, then run the script again.
+network can mirror to the TV), Bluetooth for passkey sign-in, and H.264 at up to 30 fps on YouTube. To update:
+`git pull`, then run the script again.
+
+The session runs on Wayland (labwc): web apps draw to it directly, which is what makes Full HD video smooth on a
+Pi 4. Rusty TV itself runs under XWayland; the phone's keys go through `wtype` and its trackpad through the
+compositor's virtual pointer. The older X11 session is still installed: `SESSION=rusty-tv packaging/kiosk/install.sh`
+switches back to it (there Chromium runs without GPU compositing).
 
 ## Security of the remote
 

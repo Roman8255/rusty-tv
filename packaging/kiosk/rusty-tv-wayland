@@ -1,0 +1,12 @@
+#!/bin/sh
+# Rusty TV kiosk on Wayland: labwc composites, web apps draw to it directly (smooth video).
+export RUSTY_TV_KIOSK=1
+labwc -C /usr/local/share/rusty-tv/labwc -S /usr/local/bin/rusty-tv-inside &
+compositor=$!
+# Stopping the login manager leaves the compositor running, holding the screen
+# and the remote's port: end it with whoever started this session.
+# The parent is root's, so it is looked up rather than signalled.
+(while [ -d /proc/$PPID ] && kill -0 $compositor 2>/dev/null; do sleep 1; done
+    kill $compositor 2>/dev/null) &
+trap 'kill $compositor 2>/dev/null' TERM INT HUP
+wait $compositor

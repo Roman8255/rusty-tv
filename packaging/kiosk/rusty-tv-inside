@@ -1,0 +1,16 @@
+#!/bin/sh
+# Started by labwc; the session ends when this does.
+# Screen mirroring from iPhone, iPad and Mac (AirPlay). $$ becomes Rusty TV at the exec below.
+(while kill -0 $$ 2>/dev/null; do
+    uxplay -n "Rusty TV" -nh -fs -vs ximagesink -as pulsesink >"$HOME/uxplay.log" 2>&1 &
+    receiver=$!
+    while kill -0 $$ 2>/dev/null && kill -0 $receiver 2>/dev/null; do sleep 2; done
+    kill $receiver 2>/dev/null
+    sleep 3
+done) &
+# After a restart the old copy may still hold the port for a moment.
+for _ in $(seq 50); do ss -ltn | grep -q ":6767 " || break; sleep 0.2; done
+# Rusty TV itself stays on X (XWayland); it gets the compositor's socket under another name.
+export RUSTY_TV_WAYLAND="$WAYLAND_DISPLAY" WINIT_X11_SCALE_FACTOR=1
+unset WAYLAND_DISPLAY
+exec /usr/local/bin/rusty-tv --fullscreen >"$HOME/rusty-tv.log" 2>&1

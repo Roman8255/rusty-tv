@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Rusty TV (Wayland)
+Exec=/usr/local/bin/rusty-tv-wayland

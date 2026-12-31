@@ -5,4 +5,4 @@ export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ignore-gpu-blocklist --enable-zero-copy
 # H.264 on YouTube, decoded by the hardware.
 export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --load-extension=/usr/local/share/rusty-tv/h264"
 # On X11 the Pi's GPU compositing shows only half the frames of a Full HD video; without it all of them arrive.
-export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-gpu-compositing"
+[ -n "${WAYLAND_DISPLAY:-}" ] || export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-gpu-compositing"
