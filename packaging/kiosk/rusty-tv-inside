@@ -13,4 +13,7 @@ for _ in $(seq 50); do ss -ltn | grep -q ":6767 " || break; sleep 0.2; done
 # Rusty TV itself stays on X (XWayland); it gets the compositor's socket under another name.
 export RUSTY_TV_WAYLAND="$WAYLAND_DISPLAY" WINIT_X11_SCALE_FACTOR=1
 unset WAYLAND_DISPLAY
-exec /usr/local/bin/rusty-tv --fullscreen >"$HOME/rusty-tv.log" 2>&1
+# The copy in your home can update itself; older installs had it in /usr/local/bin.
+app=$HOME/.local/bin/rusty-tv
+[ -x "$app" ] || app=/usr/local/bin/rusty-tv
+exec "$app" --fullscreen >"$HOME/rusty-tv.log" 2>&1
