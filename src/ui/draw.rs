@@ -147,6 +147,9 @@ pub enum Icon {
     Spotify,
     Netflix,
     Voyo,
+    Fire,
+    Rain,
+    Waterfall,
 }
 
 /// Icons are drawn as shapes so they never depend on font glyphs.
@@ -162,7 +165,50 @@ pub fn icon_in(p: &Painter, c: Pos2, size: f32, kind: Icon, color: Color32) {
     let line = |a: (f32, f32), b: (f32, f32)| {
         p.line_segment([c + vec2(a.0, a.1) * h, c + vec2(b.0, b.1) * h], stroke);
     };
+    let at = |x: f32, y: f32| c + vec2(x, y) * h;
     match kind {
+        Icon::Fire => {
+            let flame = |scale: f32, dy: f32, color: Color32| {
+                let outline = [
+                    (0.0, -1.0),
+                    (0.45, -0.3),
+                    (0.62, 0.3),
+                    (0.35, 0.8),
+                    (-0.35, 0.8),
+                    (-0.62, 0.3),
+                    (-0.3, -0.35),
+                ];
+                let points = outline.map(|(x, y)| at(x * scale, y * scale + dy)).to_vec();
+                p.add(Shape::convex_polygon(points, color, Stroke::NONE));
+            };
+            flame(1.0, 0.0, Color32::from_rgb(255, 120, 30));
+            flame(0.55, 0.36, Color32::from_rgb(255, 214, 90));
+        }
+        Icon::Rain => {
+            let cloud = Color32::from_rgb(226, 232, 244);
+            for (x, y, r) in [(-0.42, -0.25, 0.32), (0.05, -0.45, 0.46), (0.5, -0.22, 0.3)] {
+                p.circle_filled(at(x, y), r * h, cloud);
+            }
+            fill(
+                p,
+                Rect::from_min_max(at(-0.72, -0.28), at(0.78, 0.08)),
+                0.18 * h,
+                cloud,
+            );
+            for x in [-0.4, 0.05, 0.5] {
+                line((x, 0.3), (x - 0.18, 0.78));
+            }
+        }
+        Icon::Waterfall => {
+            for (x, top) in [(-0.45, -0.75), (-0.1, -0.85), (0.25, -0.8), (0.55, -0.65)] {
+                line((x, top), (x, 0.4));
+            }
+            line((-0.9, -0.8), (-0.6, -0.8));
+            line((0.7, -0.7), (0.95, -0.7));
+            line((-0.8, 0.62), (-0.2, 0.75));
+            line((-0.2, 0.75), (0.35, 0.6));
+            line((0.35, 0.6), (0.85, 0.72));
+        }
         Icon::Motion => {
             p.circle_stroke(c + vec2(h * 0.35, 0.0), h * 0.55, stroke);
             line((-1.0, -0.35), (-0.45, -0.35));

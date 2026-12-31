@@ -31,7 +31,13 @@ impl App {
         let now = ctx.input(|i| i.time);
         // Never over another app.
         // Nor over the audio calibration, where one mostly just listens.
-        if after == 0.0 || !self.hub_focused || self.overlay == Some(super::Overlay::Sync) {
+        if after == 0.0
+            || !self.hub_focused
+            || matches!(
+                self.overlay,
+                Some(super::Overlay::Sync | super::Overlay::Ambient(_))
+            )
+        {
             self.saver = false;
             self.last_input = now;
             return;

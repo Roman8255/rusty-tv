@@ -71,6 +71,9 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 
 ## What it does
 
+- **Fireplace, Rain and Waterfall**: three scenes drawn and synthesized by the app itself, no files or network. Left and right
+  change the scene, OK turns the sound off and on, Back leaves.
+
 - **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.
 - **Search** apps and settings from the top bar; typing on the phone starts it right away.
 - **Phone remote in the browser.** Scan the QR code: arrows, trackpad with scrolling, live keyboard.

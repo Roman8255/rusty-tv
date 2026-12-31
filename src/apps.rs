@@ -118,6 +118,12 @@ pub fn builtin() -> Vec<AppEntry> {
         target: Target::Web(url.to_string()),
         icon: None,
     })
+    .chain(crate::ambient::Scene::all().map(|(_, key, name)| AppEntry {
+        id: format!("web:{key}"),
+        name: name.to_string(),
+        target: Target::Web(format!("ambient:{key}")),
+        icon: None,
+    }))
     .collect()
 }
 

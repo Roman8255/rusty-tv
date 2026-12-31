@@ -2,6 +2,7 @@
 //!
 //! Everything is painted by hand: no egui widgets, so egui's own keyboard
 //! focus never competes with the TV-style selection.
+mod ambient;
 mod draw;
 mod eq;
 mod focus;
@@ -20,6 +21,7 @@ mod system;
 mod update;
 mod wallpaper;
 
+use crate::ambient::Scene;
 use crate::apps::{self, AppEntry};
 use crate::icons;
 use crate::input::Injector;
@@ -114,6 +116,8 @@ enum Overlay {
     Pin(kids::Entry),
     Sync,
     Eq,
+    /// The fireplace and friends, over the whole screen.
+    Ambient(Scene),
     /// `yes` tells that the right button, the action, is selected.
     Update {
         yes: bool,
@@ -274,6 +278,7 @@ pub struct App {
 
     hub_focused: bool,
     updates: update::Updates,
+    ambient: ambient::Ambient,
     /// When the last frame began, to pace frames where there is no vsync.
     #[cfg(target_os = "linux")]
     last_frame: std::time::Instant,
@@ -344,6 +349,7 @@ impl App {
             "qr" if screenshot.is_some() => Some(Overlay::Pair { change: false }),
             "wallpaper" if screenshot.is_some() => Some(Overlay::Wallpaper { reset: false }),
             "update" if screenshot.is_some() => Some(Overlay::Update { yes: true }),
+            scene if screenshot.is_some() => Scene::from_key(scene).map(Overlay::Ambient),
             _ => None,
         };
         let loading = config
@@ -388,6 +394,7 @@ impl App {
             pick: Glide::default(),
             running: Vec::new(),
             hub_focused: true,
+            ambient: Default::default(),
             updates: if screenshot.is_some() && view.starts_with("update") {
                 update::Updates::sample()
             } else {
@@ -416,6 +423,9 @@ impl App {
             icon_rx: Some(icon_rx),
             wheel: None,
         };
+        if let Some(Overlay::Ambient(scene)) = app.overlay {
+            app.open_ambient(&ctx, scene);
+        }
         app.apply_controllers(&ctx);
         app.start_updates(&ctx);
         // The sound system forgets the offset when the computer restarts.
@@ -494,6 +504,15 @@ impl App {
         }
         let now = ctx.input(|i| i.time);
         let id = app.id.clone();
+        // Drawn by Rusty TV itself, so there is nothing to start.
+        let scene = match &app.target {
+            apps::Target::Web(url) => url.strip_prefix("ambient:").and_then(Scene::from_key),
+            _ => None,
+        };
+        if let Some(scene) = scene {
+            self.open_ambient(ctx, scene);
+            return self.remember(id);
+        }
         // An app that is already open comes forward instead of opening twice.
         self.running.retain_mut(|(_, process)| process.is_running());
         if self.running.iter().any(|(open, _)| *open == id) {
@@ -522,6 +541,11 @@ impl App {
                 }
             }
         }
+        self.remember(id);
+    }
+
+    /// Puts an app first in the recent row.
+    fn remember(&mut self, id: String) {
         self.config.recent.retain(|r| r != &id);
         self.config.recent.insert(0, id);
         self.config.recent.truncate(MAX_RECENT);
@@ -631,6 +655,10 @@ impl App {
             }
             Some(Overlay::Pair { change: true }) => {
                 self.change_pin(ctx);
+                return;
+            }
+            Some(Overlay::Ambient(scene)) => {
+                self.toggle_ambient_sound(scene);
                 return;
             }
             Some(Overlay::Update { yes }) => {
@@ -846,8 +874,17 @@ impl App {
         format!("{name}: {value}")
     }
 
-    fn step(&mut self, dir: Dir) {
+    fn step(&mut self, ctx: &Context, dir: Dir) {
+        if let Some(Overlay::Ambient(scene)) = self.overlay {
+            match dir {
+                Dir::Left => self.step_ambient(ctx, scene, false),
+                Dir::Right => self.step_ambient(ctx, scene, true),
+                _ => {}
+            }
+            return;
+        }
         match &mut self.overlay {
+            Some(Overlay::Ambient(_)) => {}
             Some(Overlay::Update { yes }) => match dir {
                 Dir::Left => *yes = false,
                 Dir::Right => *yes = true,
@@ -917,10 +954,10 @@ impl App {
             Key::Search => self.open_search(""),
             Key::Apps => self.open_switcher(),
             Key::Menu => self.options(),
-            Key::Up => self.step(Dir::Up),
-            Key::Down => self.step(Dir::Down),
-            Key::Left => self.step(Dir::Left),
-            Key::Right => self.step(Dir::Right),
+            Key::Up => self.step(ctx, Dir::Up),
+            Key::Down => self.step(ctx, Dir::Down),
+            Key::Left => self.step(ctx, Dir::Left),
+            Key::Right => self.step(ctx, Dir::Right),
             Key::Ok | Key::Space => self.activate(ctx),
             Key::Back | Key::Backspace => self.overlay = None,
             Key::Home => self.go_home(),
@@ -1153,10 +1190,10 @@ impl App {
                 continue;
             }
             match key {
-                K::ArrowUp => self.step(Dir::Up),
-                K::ArrowDown => self.step(Dir::Down),
-                K::ArrowLeft => self.step(Dir::Left),
-                K::ArrowRight => self.step(Dir::Right),
+                K::ArrowUp => self.step(ctx, Dir::Up),
+                K::ArrowDown => self.step(ctx, Dir::Down),
+                K::ArrowLeft => self.step(ctx, Dir::Left),
+                K::ArrowRight => self.step(ctx, Dir::Right),
                 K::Enter | K::Space if !repeat => self.activate(ctx),
                 K::Tab if !repeat => self.open_switcher(),
                 K::M if !repeat => self.options(),
@@ -1386,6 +1423,11 @@ impl App {
             return;
         };
         let t = self.popup.now;
+        if let Overlay::Ambient(scene) = overlay {
+            let mut p = p.clone();
+            p.multiply_opacity(t);
+            return self.paint_ambient(&p, l, scene);
+        }
         draw::fill(p, l.screen, 0.0, black((170.0 * t) as u8));
         let mut p = p.clone();
         p.multiply_opacity(t);
@@ -1398,6 +1440,7 @@ impl App {
             Overlay::Pin(entry) => self.paint_pin(&p, &l, entry),
             Overlay::Sync => self.paint_sync(&p, &l),
             Overlay::Eq => self.paint_eq(&p, &l),
+            Overlay::Ambient(_) => {}
             Overlay::Update { yes } => self.paint_update_panel(&p, &l, yes),
             other => self.paint_overlay(&p, &l, other),
         }
@@ -1467,6 +1510,13 @@ impl App {
         }
         // Entered with keys or the phone only.
         if let Some(Overlay::Pin(_) | Overlay::Sync | Overlay::Eq) = self.overlay {
+            return;
+        }
+        // A click leaves the fireplace.
+        if let Some(Overlay::Ambient(_)) = self.overlay {
+            if clicked {
+                self.overlay = None;
+            }
             return;
         }
         if let Some(overlay) = self.overlay {
@@ -1706,6 +1756,9 @@ impl App {
             let picture = self.icons.get(&app.id);
             let color = match brand {
                 Some(Icon::Voyo) => Color32::from_rgb(122, 60, 230),
+                Some(Icon::Fire) => Color32::from_rgb(120, 48, 24),
+                Some(Icon::Rain) => Color32::from_rgb(44, 62, 104),
+                Some(Icon::Waterfall) => Color32::from_rgb(28, 104, 120),
                 Some(_) => Color32::from_rgb(38, 38, 44),
                 None if picture.is_some() => Color32::from_rgb(62, 64, 82),
                 None => tile_color(&app.name),
@@ -1911,7 +1964,8 @@ impl App {
             | Overlay::Pin(_)
             | Overlay::Sync
             | Overlay::Eq
-            | Overlay::Update { .. } => {}
+            | Overlay::Update { .. }
+            | Overlay::Ambient(_) => {}
             Overlay::Pair { change } => {
                 line(72.0, "Phone remote", 34.0, TEXT);
                 line(
@@ -2027,6 +2081,7 @@ impl eframe::App for App {
         self.drain_controllers(ctx);
         self.sleep_timer(ctx);
         self.tick_saver(ctx);
+        self.tick_ambient(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -2062,10 +2117,14 @@ impl App {
         }
 
         let painter = ui.painter().clone();
-        self.paint_background(&painter, layout.screen);
-        self.paint_rows(&painter, &layout, rows);
-        self.paint_top_bar(&ctx, &painter, &layout);
-        self.paint_update_card(&painter, &layout);
+        // Nothing of the home screen shows under a fully open scene, so it is not drawn.
+        let covered = matches!(self.overlay, Some(Overlay::Ambient(_))) && self.popup.now >= 1.0;
+        if !covered {
+            self.paint_background(&painter, layout.screen);
+            self.paint_rows(&painter, &layout, rows);
+            self.paint_top_bar(&ctx, &painter, &layout);
+            self.paint_update_card(&painter, &layout);
+        }
         self.paint_popup(&painter, &layout);
         self.paint_saver(&ctx, &painter, &layout);
         // Above the screensaver: the sleep timer's warning must be seen.
@@ -2112,6 +2171,9 @@ fn brand(id: &str) -> Option<Icon> {
         "web:youtube" => Some(Icon::YouTube),
         "web:spotify" => Some(Icon::Spotify),
         "web:netflix" => Some(Icon::Netflix),
+        "web:fire" => Some(Icon::Fire),
+        "web:rain" => Some(Icon::Rain),
+        "web:waterfall" => Some(Icon::Waterfall),
         "web:voyo" => Some(Icon::Voyo),
         _ => None,
     }

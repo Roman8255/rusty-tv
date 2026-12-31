@@ -507,3 +507,22 @@ fn an_update_is_offered_at_the_top_right() {
     assert!(!tv.draw().contains(&title));
     assert_eq!((tv.app.focus.row, tv.app.focus.col()), (TOP, 1));
 }
+
+#[test]
+fn the_fireplace_opens_changes_and_closes() {
+    let mut tv = Tv::new();
+    let ctx = tv.ctx.clone();
+    let fire = tv.app.apps.iter().position(|a| a.id == "web:fire").unwrap();
+    tv.app.launch(&ctx, fire);
+    assert_eq!(tv.app.overlay, Some(Overlay::Ambient(Scene::Fire)));
+    assert_eq!(tv.app.config.recent.first().unwrap(), "web:fire");
+    assert!(tv.draw().iter().any(|t| t.starts_with("Fireplace")));
+    tv.app.handle_key(&ctx, Key::Right);
+    assert_eq!(tv.app.overlay, Some(Overlay::Ambient(Scene::Rain)));
+    tv.app.handle_key(&ctx, Key::Left);
+    tv.app.handle_key(&ctx, Key::Left);
+    assert_eq!(tv.app.overlay, Some(Overlay::Ambient(Scene::Waterfall)));
+    tv.draw();
+    tv.app.handle_key(&ctx, Key::Back);
+    assert_eq!(tv.app.overlay, None);
+}
