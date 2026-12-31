@@ -18,6 +18,28 @@ One small native Rust app for the computer behind your television.
 
 > **Early demo.** It works, but expect rough edges and changes.
 
+## Install
+
+Linux (x86_64, ARM64, ARMv7) and macOS (Apple silicon and Intel):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Roman8255/rusty-tv/main/install.sh | sh
+```
+
+Windows 10 or newer (x86_64 and ARM64), in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/Roman8255/rusty-tv/main/install.ps1 | iex
+```
+
+The script picks the build for your computer, checks its SHA-256 and installs it for your user only. You can also take an
+archive from [Releases](https://github.com/Roman8255/rusty-tv/releases) yourself. A whole
+[Raspberry Pi TV](#raspberry-pi-as-a-tv-kiosk) has its own script.
+
+**Updates:** Rusty TV asks GitHub at start and every two hours whether there is a newer release. If so, a card appears at the
+top right; select it and choose **Update now**. Nothing is installed without you. **Settings > Updates** shows your version,
+checks on demand and turns the automatic check off.
+
 ## Any device
 
 Built for whatever you already have: an old laptop, a mini PC, a Mac, a Raspberry Pi or an ARM board behind the TV.
@@ -118,8 +140,7 @@ Release archives are not code-signed or notarized, so macOS and Windows will war
 
 ### Raspberry Pi as a TV (kiosk)
 
-On a Raspberry Pi 4 with Raspberry Pi OS or Debian 12 and [Rust](https://rustup.rs) installed, as the user the TV
-should log in as:
+On a Raspberry Pi 4 with Raspberry Pi OS or Debian 12, as the user the TV should log in as:
 
 ```sh
 git clone https://github.com/Roman8255/rusty-tv && cd rusty-tv
@@ -127,10 +148,11 @@ packaging/kiosk/install.sh
 sudo reboot
 ```
 
-It installs what is needed, builds Rusty TV and sets the Pi to start it alone on the screen. What it sets up:
-every app opens fullscreen, an AirPlay receiver for mirroring from iPhone, iPad and Mac (no PIN: anyone on your
-network can mirror to the TV), Bluetooth for passkey sign-in, and H.264 at up to 30 fps on YouTube. To update:
-`git pull`, then run the script again.
+It installs what is needed and the newest release of Rusty TV, and sets the Pi to start it alone on the screen. What it sets
+up: every app opens fullscreen, an AirPlay receiver for mirroring from iPhone, iPad and Mac (no PIN: anyone on your network
+can mirror to the TV), Bluetooth for passkey sign-in, Wi-Fi power saving off, and H.264 at up to 30 fps on YouTube. The app
+updates itself from the TV; for changes to the kiosk setup run `git pull`, then the script again. `BUILD=1
+packaging/kiosk/install.sh` builds your checkout instead of downloading (needs [Rust](https://rustup.rs)).
 
 The session runs on Wayland (labwc): web apps draw to it directly, which is what makes Full HD video smooth on a
 Pi 4. Rusty TV itself runs under XWayland; the phone's keys go through `wtype` and its trackpad through the

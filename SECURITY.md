@@ -19,3 +19,10 @@ pairing as handing over the computer.
 - Do not run it on public, shared or guest networks.
 
 Reports about weaknesses in pairing, input handling or wallpaper upload are welcome. The lack of encryption is known.
+
+## Updates
+
+Installers and the in-app update download from this repository's GitHub releases over HTTPS and check the file against the
+release's `SHA256SUMS`. That catches damaged downloads, not a release published by someone who took over the repository:
+the builds are not signed with a separate key. Release builds carry GitHub build provenance, which you can check with
+`gh attestation verify <archive> --repo Roman8255/rusty-tv`. The automatic check can be turned off in Settings > Updates.
