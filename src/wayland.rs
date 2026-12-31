@@ -139,6 +139,15 @@ impl Mouse {
         self.send();
     }
 
+    /// Both from 0 to 1, across the screen.
+    pub fn place(&mut self, x: f32, y: f32) {
+        const GRID: u32 = 10_000;
+        let at = |v: f32| (v.clamp(0.0, 1.0) * GRID as f32) as u32;
+        let time = self.now();
+        self.pointer.motion_absolute(time, at(x), at(y), GRID, GRID);
+        self.send();
+    }
+
     pub fn click(&mut self, button: u32) {
         for state in [ButtonState::Pressed, ButtonState::Released] {
             let time = self.now();

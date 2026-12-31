@@ -76,6 +76,7 @@ enum Tile {
     SleepTimer,
     Power,
     Updates,
+    LiveView,
 }
 
 const TILES: &[(Tile, &str, Icon)] = &[
@@ -103,6 +104,7 @@ const TILES: &[(Tile, &str, Icon)] = &[
     (Tile::SleepTimer, "Sleep timer", Icon::Clock),
     (Tile::Power, "Power", Icon::Power),
     (Tile::Updates, "Updates", Icon::Recent),
+    (Tile::LiveView, "Live view", Icon::Remote),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -747,6 +749,7 @@ impl App {
             Tile::StartFullscreen => config.start_fullscreen = !config.start_fullscreen,
             Tile::Animations => config.no_animations = !config.no_animations,
             Tile::Profile => self.next_profile(),
+            Tile::LiveView => config.no_live_view = !config.no_live_view,
             Tile::Kids => return self.kids_pressed(ctx),
             Tile::Gamepad => {
                 config.gamepad = !config.gamepad;
@@ -863,6 +866,7 @@ impl App {
             Tile::Updates => self.update_label(),
             Tile::Gamepad => on(c.gamepad).to_string(),
             Tile::Profile => (c.profile + 1).to_string(),
+            Tile::LiveView => on(!c.no_live_view).to_string(),
             Tile::Kids => on(c.kids).to_string(),
             Tile::TvRemote => on(c.cec).to_string(),
             Tile::Theme => saver::THEMES[c.theme % saver::THEMES.len()].0.to_string(),
@@ -1014,6 +1018,10 @@ impl App {
     }
 
     fn drain_remote(&mut self, ctx: &Context) {
+        self.info.live_off.store(
+            self.config.no_live_view,
+            std::sync::atomic::Ordering::SeqCst,
+        );
         while let Ok(event) = self.remote.try_recv() {
             // A first press or swipe only wakes the screen. Everything else the
             // phone sends wakes it too and still happens.
@@ -1022,6 +1030,9 @@ impl App {
                 Remote::Text(_)
                 | Remote::Move { .. }
                 | Remote::Click(_)
+                | Remote::Tap {
+                    button: Some(_), ..
+                }
                 | Remote::Scroll { .. } => true,
                 _ => false,
             };
@@ -1032,7 +1043,10 @@ impl App {
             match event {
                 // Volume and playback work wherever you are.
                 Remote::Key(key) if key.is_media() => self.inject(ctx, &event),
-                Remote::Move { .. } | Remote::Click(_) | Remote::Scroll { .. } => {
+                Remote::Move { .. }
+                | Remote::Click(_)
+                | Remote::Tap { .. }
+                | Remote::Scroll { .. } => {
                     self.inject(ctx, &event);
                 }
                 // Home always brings the hub back, or there would be no way out of an app.

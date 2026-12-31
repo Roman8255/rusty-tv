@@ -68,6 +68,12 @@ pub enum Remote {
         dy: f32,
     },
     Click(Button),
+    /// Put the pointer at this place on the screen (0..1 each way), and click.
+    Tap {
+        x: f32,
+        y: f32,
+        button: Option<Button>,
+    },
     /// Scroll in pixels of finger travel; positive `dy` = finger moved down.
     Scroll {
         dx: f32,
@@ -106,6 +112,8 @@ pub struct ServerInfo {
     pub ip: String,
     pub port: u16,
     pub stop: Arc<Stop>,
+    /// Set to refuse the live view.
+    pub live_off: Arc<AtomicBool>,
     /// Full URL including the pairing token; this goes into the QR code.
     pub pair_url: String,
     /// Code to type when the address is entered by hand.
@@ -133,6 +141,8 @@ pub struct Config {
     pub start_fullscreen: bool,
     /// No asking GitHub for newer releases.
     pub no_update_check: bool,
+    /// Paired devices cannot see the screen.
+    pub no_live_view: bool,
     /// Port of the web remote; 0 means `DEFAULT_PORT`.
     pub port: u16,
     /// App ids shown first, in this order.

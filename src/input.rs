@@ -47,6 +47,12 @@ impl Injector {
                 }
             }
             Remote::Click(button) => self.out.click(*button),
+            Remote::Tap { x, y, button } => {
+                self.out.place(*x, *y);
+                if let Some(button) = button {
+                    self.out.click(*button);
+                }
+            }
             Remote::Scroll { dx, dy } => {
                 // Content follows the finger, while wheels count down/right as
                 // positive, hence the negation.
@@ -114,6 +120,19 @@ impl Out {
             }
             #[cfg(target_os = "linux")]
             Out::Wayland(mouse) => mouse.motion(x, y),
+        }
+    }
+
+    fn place(&mut self, x: f32, y: f32) {
+        match self {
+            Out::Enigo(enigo) => {
+                if let Ok((width, height)) = enigo.main_display() {
+                    let at = |v: f32, size: i32| (v * (size - 1).max(0) as f32).round() as i32;
+                    let _ = enigo.move_mouse(at(x, width), at(y, height), Coordinate::Abs);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Out::Wayland(mouse) => mouse.place(x, y),
         }
     }
 

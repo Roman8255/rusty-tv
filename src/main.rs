@@ -10,6 +10,7 @@ mod icons;
 mod input;
 mod model;
 mod running;
+mod screen;
 mod server;
 mod sync;
 mod system;

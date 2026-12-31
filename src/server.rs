@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::io::{self, Cursor, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc::Sender, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tungstenite::protocol::{Role, WebSocketConfig};
@@ -47,6 +47,8 @@ const MAX_TEXT_CHARS: usize = 1000;
 const MAX_DELTA: f32 = 2000.0;
 const MAX_CONNECTIONS: usize = 32;
 const MAX_PER_IP: usize = 16;
+/// Each viewer costs a screen grab and a JPEG several times a second.
+const MAX_VIEWERS: usize = 3;
 const PORT_TRIES: u16 = 10;
 const PIN_ATTEMPTS: u32 = 5;
 
@@ -103,6 +105,7 @@ fn start_with(
         pin: pin.clone(),
         games_url: String::new(),
         room: Arc::default(),
+        live_off: Arc::default(),
     };
     let room_code = random_pin()?;
     let board_key = random_token()?;
@@ -120,6 +123,8 @@ fn start_with(
         gate: Mutex::new(PinGate::default()),
         clients: Mutex::new(HashMap::new()),
         uploading: AtomicBool::new(false),
+        live_off: info.live_off.clone(),
+        viewers: AtomicUsize::new(0),
         ip: ip.to_string(),
         room_code,
         board_key,
@@ -331,6 +336,9 @@ struct Shared {
     gate: Mutex<PinGate>,
     clients: Mutex<HashMap<IpAddr, usize>>,
     uploading: AtomicBool,
+    live_off: Arc<AtomicBool>,
+    /// Sockets watching the screen.
+    viewers: AtomicUsize,
     timeouts: Timeouts,
     stop: Arc<Stop>,
     ip: String,
@@ -612,6 +620,7 @@ fn handle(stream: TcpStream, shared: &Shared) {
         ("GET", "/tv") => serve_page(&mut conn, &host, BOARD_PAGE),
         ("GET", "/game") => game_socket(conn, req, shared),
         ("GET", "/ws") => websocket(conn, req, shared),
+        ("GET", "/live") => live(conn, req, shared),
         ("POST", "/pair" | "/wallpaper" | "/file") if !origin_matches(&req) => {
             refuse(&mut conn, "403 Forbidden", "bad origin")
         }
@@ -928,6 +937,22 @@ fn parse_command(text: &str) -> Option<Command> {
             "right" => Button::Right,
             _ => return None,
         }),
+        "tap" => {
+            let at = |k: &str| -> Option<f32> {
+                let n = v.get(k)?.as_f64()? as f32;
+                (0.0..=1.0).contains(&n).then_some(n)
+            };
+            Remote::Tap {
+                x: at("x")?,
+                y: at("y")?,
+                button: match v.get("b").map(Value::as_str) {
+                    None => None,
+                    Some(Some("left")) => Some(Button::Left),
+                    Some(Some("right")) => Some(Button::Right),
+                    Some(_) => return None,
+                },
+            }
+        }
         "full" => Remote::ToggleFullscreen,
         "addapp" => {
             let name: String = v
@@ -988,9 +1013,11 @@ fn web_address(text: &str) -> Option<String> {
     plain.then(|| text.to_string())
 }
 
-fn websocket(mut conn: Timed, req: Request, shared: &Shared) {
+/// Upgrades to a WebSocket whose first message carried the pairing token.
+fn paired_socket(mut conn: Timed, req: Request, shared: &Shared) -> Option<WebSocket<Timed>> {
     if !origin_matches(&req) {
-        return refuse(&mut conn, "403 Forbidden", "bad origin");
+        refuse(&mut conn, "403 Forbidden", "bad origin");
+        return None;
     }
     let has = |name: &str, want: &str| {
         req.header(name).is_some_and(|v| {
@@ -1005,16 +1032,15 @@ fn websocket(mut conn: Timed, req: Request, shared: &Shared) {
         has("sec-websocket-version", "13"),
         key,
     ) else {
-        return refuse(&mut conn, "400 Bad Request", "not a WebSocket request");
+        refuse(&mut conn, "400 Bad Request", "not a WebSocket request");
+        return None;
     };
     let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
     let response = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Accept: {accept}\r\n\r\n"
     );
-    if conn.write_all(response.as_bytes()).is_err() {
-        return;
-    }
+    conn.write_all(response.as_bytes()).ok()?;
     let config = WebSocketConfig::default()
         .read_buffer_size(MAX_WS_MESSAGE)
         .max_message_size(Some(MAX_WS_MESSAGE))
@@ -1026,19 +1052,102 @@ fn websocket(mut conn: Timed, req: Request, shared: &Shared) {
         match ws.read() {
             Ok(Message::Text(text)) => break parse_auth(text.as_str()),
             Ok(Message::Ping(_) | Message::Pong(_)) => continue,
-            _ => return,
+            _ => return None,
         }
     };
     if !token.is_some_and(|t| constant_time_eq(&shared.token, &t)) {
         let _ = ws.send(Message::text(r#"{"t":"denied"}"#));
         let _ = ws.close(None);
         let _ = ws.flush();
-        return;
+        return None;
     }
-    if ws.send(Message::text(r#"{"t":"ok"}"#)).is_err() {
-        return;
-    }
+    ws.send(Message::text(r#"{"t":"ok"}"#)).ok()?;
     ws.get_mut().deadline = None;
+    Some(ws)
+}
+
+/// Sends the screen to one viewer, a picture each time it asks for the next, so
+/// that a slow network never builds up a queue of old ones.
+fn live(conn: Timed, req: Request, shared: &Shared) {
+    const EVERY: Duration = Duration::from_millis(120);
+    let Some(mut ws) = paired_socket(conn, req, shared) else {
+        return;
+    };
+    let watching = Viewer::new(shared);
+    let mut screen = None;
+    let mut last = Vec::new();
+    let mut taken: Option<Instant> = None;
+    loop {
+        let message = ws.read();
+        if shared.stop.asked.load(Ordering::SeqCst) {
+            return;
+        }
+        match message {
+            Ok(Message::Text(text)) if text.as_str() == "next" => {}
+            Ok(Message::Close(_)) | Err(_) => return,
+            Ok(_) => continue,
+        }
+        let off = shared.live_off.load(Ordering::SeqCst);
+        if off || watching.is_none() {
+            let why = if off {
+                r#"{"t":"off"}"#
+            } else {
+                r#"{"t":"busy"}"#
+            };
+            let _ = ws.send(Message::text(why));
+            break;
+        }
+        if let Some(taken) = taken {
+            std::thread::sleep(EVERY.saturating_sub(taken.elapsed()));
+        }
+        taken = Some(Instant::now());
+        if screen.is_none() {
+            screen = crate::screen::Screen::open();
+        }
+        let Some(screen) = screen.as_mut() else {
+            let _ = ws.send(Message::text(r#"{"t":"none"}"#));
+            break;
+        };
+        let reply = match screen.jpeg() {
+            Some(picture) if picture != last => {
+                last = picture.clone();
+                Message::binary(picture)
+            }
+            // Unchanged, or the screen is off for the moment.
+            _ => Message::text(r#"{"t":"same"}"#),
+        };
+        if ws.send(reply).is_err() {
+            return;
+        }
+    }
+    let _ = ws.close(None);
+    let _ = ws.flush();
+}
+
+/// One of the few places for watching the screen, given back when dropped.
+struct Viewer<'a>(&'a AtomicUsize);
+
+impl<'a> Viewer<'a> {
+    fn new(shared: &'a Shared) -> Option<Self> {
+        let count = &shared.viewers;
+        if count.fetch_add(1, Ordering::SeqCst) >= MAX_VIEWERS {
+            count.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self(count))
+    }
+}
+
+impl Drop for Viewer<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn websocket(conn: Timed, req: Request, shared: &Shared) {
+    let Some(mut ws) = paired_socket(conn, req, shared) else {
+        return;
+    };
 
     // The page pings every few seconds, so a timeout means the phone is gone.
     loop {
@@ -1381,7 +1490,11 @@ mod tests {
         }
 
         fn ws(&self, origin: Option<&str>) -> Option<WebSocket<TcpStream>> {
-            let mut req = format!("ws://{}/ws", self.host())
+            self.socket("ws", origin)
+        }
+
+        fn socket(&self, path: &str, origin: Option<&str>) -> Option<WebSocket<TcpStream>> {
+            let mut req = format!("ws://{}/{path}", self.host())
                 .into_client_request()
                 .expect("request");
             if let Some(o) = origin {
@@ -1643,6 +1756,61 @@ mod tests {
         // An oversized message ends the connection.
         let _ = ws.send(Message::text("x".repeat(MAX_WS_MESSAGE * 2)));
         assert!(ws.read().is_err());
+    }
+
+    #[test]
+    fn the_screen_is_only_for_paired_devices_and_can_be_turned_off() {
+        let s = Server::new();
+        let origin = format!("http://{}", s.host());
+        assert!(s.socket("live", None).is_none());
+        let mut ws = s.socket("live", Some(&origin)).expect("upgrade");
+        ws.send(Message::text("next")).expect("send");
+        assert!(text(&mut ws).contains("denied"));
+
+        let auth = format!(r#"{{"t":"auth","token":"{}"}}"#, s.token());
+        let mut ws = s.socket("live", Some(&origin)).expect("upgrade");
+        ws.send(Message::text(auth.clone())).expect("send");
+        assert!(text(&mut ws).contains("ok"));
+        ws.send(Message::text("next")).expect("send");
+        let picture = ws.read().expect("picture").into_data();
+        assert!(picture.starts_with(&[0xFF, 0xD8]));
+
+        s.info.live_off.store(true, Ordering::SeqCst);
+        ws.send(Message::text("next")).expect("send");
+        assert!(text(&mut ws).contains("off"));
+    }
+
+    #[test]
+    fn taps_name_a_place_on_the_screen() {
+        let event = |text: &str| match parse_command(text) {
+            Some(Command::Event(event)) => Some(event),
+            _ => None,
+        };
+        assert_eq!(
+            event(r#"{"t":"tap","x":0.5,"y":1,"b":"right"}"#),
+            Some(Remote::Tap {
+                x: 0.5,
+                y: 1.0,
+                button: Some(Button::Right)
+            })
+        );
+        assert_eq!(
+            event(r#"{"t":"tap","x":0,"y":0}"#),
+            Some(Remote::Tap {
+                x: 0.0,
+                y: 0.0,
+                button: None
+            })
+        );
+        for bad in [
+            r#"{"t":"tap","x":1.5,"y":0}"#,
+            r#"{"t":"tap","x":-0.1,"y":0}"#,
+            r#"{"t":"tap","y":0}"#,
+            r#"{"t":"tap","x":0,"y":0,"b":"middle"}"#,
+            r#"{"t":"tap","x":0,"y":0,"b":1}"#,
+        ] {
+            assert_eq!(event(bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ impl Tv {
         let ctx = Context::default();
         let (remote, rx) = mpsc::channel();
         let info = ServerInfo {
+            live_off: Default::default(),
             ip: "192.168.1.50".into(),
             port: 6767,
             stop: Arc::new(Stop::default()),
