@@ -65,6 +65,9 @@
   input { font:inherit; font-size:17px; width:100%; color:var(--text); background:var(--card); border:1px solid #3a3a3c;
     border-radius:14px; padding:15px; outline:none; -webkit-user-select:text; user-select:text }
   input:focus { border-color:var(--accent) }
+  .ghost { position:absolute; top:0; left:0; width:1px; height:1px; padding:0; border:0; opacity:0; font-size:16px }
+  #echo { min-height:96px; max-height:30vh; overflow:hidden; padding:14px; background:var(--card); font-size:22px; white-space:pre-wrap; overflow-wrap:anywhere }
+  #echo:empty::before { content:"Tap to open the keyboard"; color:var(--dim); font-size:16px }
   .primary { background:var(--accent); font-weight:600 }
   .primary:disabled { opacity:.4 }
   .filebtn { display:flex; align-items:center; justify-content:center; min-height:52px; border-radius:14px; background:var(--card2) }
@@ -125,10 +128,12 @@
     </section>
 
     <section id="keyboard" hidden>
-      <input id="type" type="text" placeholder="Tap here to type" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="enter">
+      <!-- Only there so the phone opens its keyboard; what is typed goes to the TV. -->
+      <input id="type" class="ghost" type="text" aria-label="Type on the TV" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="enter">
+      <button id="echo" type="button"></button>
       <div class="row"><button data-key="backspace" data-repeat>Backspace</button><button data-key="enter">Enter</button></div>
       <div class="row"><button data-key="tab">Tab</button><button data-key="space" data-repeat>Space</button><button data-key="back">Esc</button></div>
-      <p class="msg">Text appears on the TV as you type. To speak instead, use the microphone on your phone's keyboard.</p>
+      <p class="msg">Everything you type goes straight to the TV. To speak instead, use the microphone on your phone's keyboard.</p>
     </section>
 
     <section id="more" hidden>
@@ -316,7 +321,13 @@ function press(button, action, repeat) {
 addEventListener("blur", stopRepeat);
 
 all("[data-key]").forEach(b => press(b, () => {
-  if (b.closest("#keyboard")) resetTyping();
+  if (b.closest("#keyboard")) {
+    const k = b.dataset.key;
+    resetTyping();
+    if (k === "backspace") echo(1, "");
+    if (k === "space") echo(0, " ");
+    if (k === "enter") echo(null, "");
+  }
   send({ t: "key", k: b.dataset.key });
 }, "repeat" in b.dataset));
 all("[data-full]").forEach(b => press(b, () => send({ t: "full" })));
@@ -327,6 +338,8 @@ all("[data-tab]").forEach(tab => tab.addEventListener("click", () => {
   stopRepeat();
   all("[data-tab]").forEach(t => t.classList.toggle("sel", t === tab));
   all("main > section").forEach(s => s.hidden = s.id !== tab.dataset.tab);
+  // Focusing inside the tap is what lets iOS raise the keyboard.
+  if (tab.dataset.tab === "keyboard") $("type").focus(); else $("type").blur();
 }));
 
 // Search opens the keyboard too. A click, not a pointer event, may focus a field on iOS.
@@ -429,6 +442,18 @@ const MARK = "\u200B";
 const field = $("type");
 let typed = [], composing = false;
 
+// The end of what was typed, so it can be followed without looking at the TV.
+let shown = [];
+function echo(back, added) {
+  shown = back === null ? [] : shown.slice(0, Math.max(0, shown.length - back)).concat(Array.from(added)).slice(-120);
+  $("echo").textContent = shown.join("");
+}
+$("echo").addEventListener("click", () => $("type").focus());
+// The buttons under it must not close the phone's keyboard.
+$("keyboard").addEventListener("mousedown", e => {
+  if (e.target.closest("button:not(#echo)")) e.preventDefault();
+});
+
 function resetTyping() {
   typed = [];
   field.value = MARK;
@@ -446,6 +471,7 @@ field.addEventListener("input", () => {
   for (let i = 0; i < back; i++) send({ t: "key", k: "backspace" });
   const added = now.slice(same);
   for (let i = 0; i < added.length; i += 200) send({ t: "text", s: added.slice(i, i + 200).join("") });
+  echo(back, added.join(""));
   typed = now;
   if (!composing && (!field.value.includes(MARK) || now.length > 200)) resetTyping();
 });
@@ -456,6 +482,7 @@ field.addEventListener("keydown", e => {
   if (e.key === "Enter" || e.key === "Tab") {
     e.preventDefault();
     send({ t: "key", k: e.key.toLowerCase() });
+    if (e.key === "Enter") echo(null, "");
     resetTyping();
   }
 });
