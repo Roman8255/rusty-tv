@@ -142,6 +142,7 @@ const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[
         "https://www.primevideo.com",
         [0, 120, 170],
     ),
+    ("twitch", "Twitch", "https://www.twitch.tv", [145, 70, 255]),
 ];
 
 /// The tile colour of one of `SERVICES`.

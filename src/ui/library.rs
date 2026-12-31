@@ -200,6 +200,7 @@ mod tests {
                 "Disney+",
                 "HBO Max",
                 "Prime Video",
+                "Twitch",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
