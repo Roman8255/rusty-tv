@@ -257,6 +257,8 @@ pub struct App {
 
     hub_focused: bool,
     injector: Option<Injector>,
+    #[cfg(target_os = "linux")]
+    volume: Option<std::sync::mpsc::Sender<Key>>,
 
     gradient: TextureHandle,
     wallpaper: Option<TextureHandle>,
@@ -360,6 +362,8 @@ impl App {
             running: Vec::new(),
             hub_focused: true,
             injector: None,
+            #[cfg(target_os = "linux")]
+            volume: crate::volume::start(),
             gradient: draw::gradient_texture(&ctx),
             wallpaper: None,
             loading,
@@ -839,6 +843,14 @@ impl App {
         // Screenshot runs must never prompt for input permissions, and tests
         // must never move the real mouse or press real keys.
         if self.screenshot.is_some() || cfg!(test) {
+            return;
+        }
+        // In the kiosk nothing else listens to the volume keys.
+        #[cfg(target_os = "linux")]
+        if let (Some(volume), &Remote::Key(key @ (Key::VolumeUp | Key::VolumeDown | Key::Mute))) =
+            (&self.volume, event)
+        {
+            let _ = volume.send(key);
             return;
         }
         if self.injector.is_none() {

@@ -12,6 +12,8 @@ mod server;
 mod sync;
 mod system;
 mod ui;
+#[cfg(target_os = "linux")]
+mod volume;
 
 use eframe::egui;
 use std::sync::{mpsc, Arc};
