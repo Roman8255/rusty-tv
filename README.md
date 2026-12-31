@@ -78,6 +78,8 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 - **All apps in one window**, a grid you can search by typing: the first card in the Apps row.
 - **All settings in one window**, sorted into sections and searchable by typing: the first card in the Settings row.
 - **TV or desktop version:** YouTube opens its interface for televisions; switch it in Settings, under Apps.
+- **Their logos** are not part of this project; they belong to the services. Each device fetches them once from the
+  services' own sites and keeps them in the `logos` folder of the data directory.
 - **TV services as apps:** Slovak and international ones open in their own window. They need your own account, and
   protected video needs a browser with Widevine.
 - **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.

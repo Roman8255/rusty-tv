@@ -569,6 +569,16 @@ fn the_all_apps_card_opens_a_window_that_can_be_searched() {
 }
 
 #[test]
+fn every_logo_belongs_to_an_app() {
+    let tv = Tv::new();
+    for (key, url) in crate::icons::LOGOS {
+        let id = format!("web:{key}");
+        assert!(tv.app.apps.iter().any(|a| a.id == id), "{key}");
+        assert!(url.starts_with("https://"), "{url}");
+    }
+}
+
+#[test]
 fn recent_shows_only_the_last_two() {
     let mut tv = Tv::new();
     let ids: Vec<String> = tv.app.apps.iter().take(4).map(|a| a.id.clone()).collect();
