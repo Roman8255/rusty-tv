@@ -136,6 +136,12 @@ const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[
         [17, 60, 207],
     ),
     ("hbomax", "HBO Max", "https://www.hbomax.com", [86, 30, 170]),
+    (
+        "primevideo",
+        "Prime Video",
+        "https://www.primevideo.com",
+        [0, 120, 170],
+    ),
 ];
 
 /// The tile colour of one of `SERVICES`.

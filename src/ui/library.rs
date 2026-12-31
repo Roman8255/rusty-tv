@@ -199,6 +199,7 @@ mod tests {
                 "O2 TV",
                 "Disney+",
                 "HBO Max",
+                "Prime Video",
                 "Fireplace",
                 "Rain",
                 "Waterfall"
