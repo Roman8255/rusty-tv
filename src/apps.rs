@@ -110,6 +110,21 @@ const YOUTUBE_TV: &str = "https://www.youtube.com/tv";
 const TV_BROWSER: &str = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.5) AppleWebKit/537.36 \
                           (KHTML, like Gecko) Version/5.5 TV Safari/537.36";
 
+/// TV and streaming services without a drawn logo: their tile is their name on
+/// their colour. Key, name, address, colour.
+const SERVICES: &[(&str, &str, &str, [u8; 3])] = &[(
+    "orangetv",
+    "Orange TV",
+    "https://tv.orange.sk",
+    [222, 100, 0],
+)];
+
+/// The tile colour of one of `SERVICES`.
+pub fn service_color(id: &str) -> Option<[u8; 3]> {
+    let key = id.strip_prefix("web:")?;
+    SERVICES.iter().find(|s| s.0 == key).map(|s| s.3)
+}
+
 pub fn builtin() -> Vec<AppEntry> {
     [
         ("games", "Hry", "games:"),
@@ -119,6 +134,7 @@ pub fn builtin() -> Vec<AppEntry> {
         ("netflix", "Netflix", "https://www.netflix.com"),
     ]
     .into_iter()
+    .chain(SERVICES.iter().map(|&(id, name, url, _)| (id, name, url)))
     .map(|(id, name, url)| AppEntry {
         id: format!("web:{id}"),
         name: name.to_string(),

@@ -1270,7 +1270,11 @@ impl App {
             p.image(picture.id(), area, uv, Color32::WHITE);
         } else {
             let back = Rect::from_center_size(at, vec2(36.0, 36.0) * s);
-            draw::fill(p, back, 9.0 * s, tile_color(&app.name));
+            let color = match apps::service_color(&app.id) {
+                Some([r, g, b]) => Color32::from_rgb(r, g, b),
+                None => tile_color(&app.name),
+            };
+            draw::fill(p, back, 9.0 * s, color);
             let initial: String = app.name.chars().take(1).collect();
             draw::text(
                 p,
@@ -1772,12 +1776,17 @@ impl App {
             let app = &self.apps[index];
             let brand = brand(&app.id);
             let picture = self.icons.get(&app.id);
+            let service = apps::service_color(&app.id);
             let color = match brand {
                 Some(Icon::Voyo) => Color32::from_rgb(122, 60, 230),
                 Some(Icon::Fire) => Color32::from_rgb(120, 48, 24),
                 Some(Icon::Rain) => Color32::from_rgb(44, 62, 104),
                 Some(Icon::Waterfall) => Color32::from_rgb(28, 104, 120),
                 Some(_) => Color32::from_rgb(38, 38, 44),
+                None if service.is_some() => {
+                    let [r, g, b] = service.unwrap_or_default();
+                    Color32::from_rgb(r, g, b)
+                }
                 None if picture.is_some() => Color32::from_rgb(62, 64, 82),
                 None => tile_color(&app.name),
             };
@@ -1789,6 +1798,16 @@ impl App {
                 .map(|c| c.to_uppercase().to_string());
             if let Some(brand) = brand {
                 draw::icon(p, rect.center(), 80.0 * s * (1.0 + 0.09 * grow), brand);
+            } else if service.is_some() {
+                draw::text(
+                    p,
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    &app.name,
+                    30.0 * s * (1.0 + 0.09 * grow),
+                    white(240),
+                    rect.width() - 16.0 * s,
+                );
             } else if let Some(picture) = picture {
                 let side = rect.height() * 0.74;
                 let area = Rect::from_center_size(rect.center(), vec2(side, side));

@@ -75,6 +75,8 @@ CI draws these again, from made-up demo data, after every change on `main` that 
   data directory and install `mpv`; the video then loops full screen with the app's sound.
 - **Fireplace, Rain and Waterfall**: three scenes drawn and synthesized by the app itself, no files or network. Left and right
   change the scene, OK turns the sound off and on, Back leaves.
+- **TV services as apps:** Slovak and international ones open in their own window. They need your own account, and
+  protected video needs a browser with Widevine.
 - **A real TV home screen.** Recent apps, all your apps and settings in big rows, readable from the sofa.
 - **Search** apps and settings from the top bar; typing on the phone starts it right away.
 - **Live view in the remote:** the TV's screen on your phone or computer. Tap to click, hold for a right click, drag or use
