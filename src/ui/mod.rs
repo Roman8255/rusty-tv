@@ -482,6 +482,9 @@ impl App {
         apps::choose_versions(&mut app.apps, &app.config.desktop_apps);
         app.refresh_apps();
         app.focus = app.home_focus();
+        if app.screenshot.is_some() && view == "saver" {
+            app.saver = true;
+        }
         if app.screenshot.is_some() && view == "search" {
             app.open_search("s");
         }
