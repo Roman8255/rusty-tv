@@ -106,7 +106,7 @@ CI draws these again, from made-up demo data, after every change on `main` that 
 - **Gamepad and TV remote (HDMI-CEC)**, off until you switch them on. CEC needs `cec-client` from libCEC.
 - **Power:** quit, sleep, restart or shut down, a sleep timer, and starting with the computer.
 - **Equalizer** (Linux with PipeWire): ten bands and a level, in Settings.
-- **Screensaver** (a moving clock over your wallpaper photo) **and themes.**
+- **Screensaver** (a moving clock over your wallpaper photo, with the address and QR code to connect a phone) **and themes.**
 - **System:** shortcuts to network and display settings, the Wake-on-LAN address, and casting receivers
   (AirPlay through [UxPlay](https://github.com/FDH2/UxPlay), DLNA through `gmediarender`, if installed).
 - **Add-ons:** a `.json` file in the add-ons folder adds a tile: `{"name": "Jellyfin", "url": "http://..."}` or

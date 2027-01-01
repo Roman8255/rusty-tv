@@ -27,6 +27,10 @@ impl App {
     }
 
     pub(super) fn tick_saver(&mut self, ctx: &Context) {
+        // A picture of the screensaver keeps it up.
+        if self.screenshot.is_some() && self.saver {
+            return;
+        }
         let after = f64::from(self.config.screensaver) * 60.0;
         let now = ctx.input(|i| i.time);
         // Never over another app.
@@ -64,10 +68,37 @@ impl App {
         // A walk over the screen that does not quickly repeat.
         let step = (ctx.input(|i| i.time) / MOVE_EVERY).floor() as f32;
         let room = Rect::from_min_max(l.screen.min, l.screen.max).shrink2(vec2(180.0, 90.0) * l.s);
-        let at = pos2(
+        let mut at = pos2(
             room.left() + room.width() * (step * 0.381_966).fract(),
             room.top() + room.height() * (step * 0.618_034).fract(),
         );
+        // The code and the address to connect a phone, in the top right corner.
+        // They shift a little with the clock, against burn-in.
+        let nudge = vec2((step * 0.754_877).fract(), (step * 0.569_84).fract()) * 12.0;
+        let corner = l.screen.right_top() + (vec2(-36.0, 30.0) + nudge * vec2(-1.0, 1.0)) * l.s;
+        let address = format!("{}:{} - {}", self.info.ip, self.info.port, self.info.pin);
+        draw::text(
+            p,
+            corner + vec2(0.0, 12.0) * l.s,
+            Align2::RIGHT_CENTER,
+            &address,
+            19.0 * l.s,
+            white(170),
+            420.0 * l.s,
+        );
+        if let Some(qr) = &self.qr {
+            qr.paint(p, corner + vec2(-90.0, 130.0) * l.s, 180.0 * l.s);
+        }
+        // The clock walks under them, never through them.
+        let taken = Rect::from_min_max(
+            corner + vec2(-320.0, -30.0) * l.s,
+            l.screen.right_top() + vec2(0.0, 270.0) * l.s,
+        );
+        let clock =
+            Rect::from_min_max(at + vec2(-110.0, -52.0) * l.s, at + vec2(250.0, 55.0) * l.s);
+        if clock.intersects(taken) {
+            at.y = taken.bottom() + 60.0 * l.s;
+        }
         let line = |dy: f32, content: &str, size: f32, color: Color32| {
             // One left edge for both lines, around the middle of the block.
             let pos = at + vec2(-110.0, dy) * l.s;
