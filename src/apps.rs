@@ -106,9 +106,11 @@ pub const GAMES: &str = "web:games";
 /// YouTube made for a sofa: large tiles, driven with arrows, OK and Back.
 const YOUTUBE_TV: &str = "https://www.youtube.com/tv";
 /// The page sends ordinary computers back to the desktop site, so it is told
-/// that a television is asking.
-const TV_BROWSER: &str = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.5) AppleWebKit/537.36 \
-                          (KHTML, like Gecko) Version/5.5 TV Safari/537.36";
+/// that a television is asking. An Android TV, because for most others it moves
+/// through its rows in jumps, without animation.
+const TV_BROWSER: &str = "Mozilla/5.0 (Linux; Android 12; SHIELD Android TV) \
+                          Cobalt/23.lts.7.309996-gold (unlike Gecko) v8/8.8.278.8-jit gles \
+                          Starboard/14, Android TV";
 
 /// TV and streaming services without a drawn logo: their tile is their name on
 /// their colour. Key, name, address, colour.
