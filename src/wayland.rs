@@ -12,6 +12,10 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{event_created_child, Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 as KeyboardManager,
+    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1 as VirtualKeyboard,
+};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1 as Handle},
     zwlr_foreign_toplevel_manager_v1::{self as manager, ZwlrForeignToplevelManagerV1 as Manager},
@@ -170,6 +174,51 @@ impl Mouse {
     }
 }
 
+/// The phone's keys and typing. Each press brings its own one-key layout, so any
+/// character can be typed, from the key code the caller chooses.
+pub struct Keyboard {
+    client: Client,
+    keyboard: VirtualKeyboard,
+    time: u32,
+}
+
+impl Keyboard {
+    pub fn new() -> Option<Self> {
+        let client = connect()?;
+        let manager: KeyboardManager = client.globals.bind(&client.handle, 1..=1, ()).ok()?;
+        let keyboard = manager.create_virtual_keyboard(&client.seat, &client.handle, ());
+        Some(Self {
+            client,
+            keyboard,
+            time: 0,
+        })
+    }
+
+    /// Presses and releases one key: its Linux code and the keysym it gives.
+    pub fn tap(&mut self, code: u32, keysym: &str) -> Option<()> {
+        const XKB_V1: u32 = 1;
+        let xkb = code + 8;
+        let keymap = format!(
+            "xkb_keymap {{\n\
+             xkb_keycodes \"k\" {{ minimum = 8; maximum = 255; <K> = {xkb}; }};\n\
+             xkb_types \"t\" {{ include \"complete\" }};\n\
+             xkb_compatibility \"c\" {{ include \"complete\" }};\n\
+             xkb_symbols \"s\" {{ key <K> {{[ {keysym} ]}}; }};\n\
+             }};\n\0"
+        );
+        let mut file = scratch_file("keys")?;
+        file.write_all(keymap.as_bytes()).ok()?;
+        self.keyboard
+            .keymap(XKB_V1, file.as_fd(), keymap.len() as u32);
+        for state in [1, 0] {
+            self.time = self.time.wrapping_add(8);
+            self.keyboard.key(self.time, code, state);
+            self.client.queue.roundtrip(&mut self.client.state).ok()?;
+        }
+        Some(())
+    }
+}
+
 /// A picture above everything, fullscreen apps included: the volume bar.
 pub struct Overlay {
     client: Client,
@@ -236,7 +285,7 @@ impl Overlay {
         if !self.client.state.configured {
             return None;
         }
-        let mut file = scratch_file()?;
+        let mut file = scratch_file("overlay")?;
         file.write_all(pixels).ok()?;
         let handle = &self.client.handle;
         let size = self.width * self.height * 4;
@@ -268,10 +317,10 @@ impl Overlay {
     }
 }
 
-/// A file that is gone from the disk as soon as it is open, to share pixels through.
-fn scratch_file() -> Option<std::fs::File> {
+/// A file that is gone from the disk as soon as it is open, to share pixels or a key layout through.
+fn scratch_file(what: &str) -> Option<std::fs::File> {
     let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
-        .join(format!("rusty-tv-overlay-{}", std::process::id()));
+        .join(format!("rusty-tv-{what}-{}", std::process::id()));
     let file = std::fs::File::options()
         .read(true)
         .write(true)
@@ -351,7 +400,9 @@ silent!(
     wl_region::WlRegion,
     wl_shm::WlShm,
     wl_shm_pool::WlShmPool,
-    LayerShell
+    LayerShell,
+    KeyboardManager,
+    VirtualKeyboard
 );
 
 impl Dispatch<Manager, ()> for State {
