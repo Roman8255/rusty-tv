@@ -288,7 +288,13 @@ function unpair() {
   show(false);
 }
 
+// These leave the cursor on the TV where it is; any other key may move it.
+const STAYS = ["backspace", "space", "volup", "voldown", "mute", "playpause", "next", "prev"];
+
 function send(msg) {
+  // The TV may now be in another field, so what was typed before no longer belongs there.
+  if (msg.t === "click" || (msg.t === "tap" && msg.b) || msg.t === "open"
+    || (msg.t === "key" && !STAYS.includes(msg.k))) forgetTyping();
   if (ready && ws.readyState === 1) ws.send(JSON.stringify(msg));
 }
 
@@ -371,7 +377,6 @@ all("[data-key]").forEach(b => press(b, () => {
     resetTyping();
     if (k === "backspace") echo(1, "");
     if (k === "space") echo(0, " ");
-    if (k === "enter") echo(null, "");
   }
   send({ t: "key", k: b.dataset.key });
 }, "repeat" in b.dataset));
@@ -646,7 +651,13 @@ $("keyboard").addEventListener("mousedown", e => {
 function resetTyping() {
   typed = [];
   field.value = MARK;
-  field.setSelectionRange(1, 1);
+  // Safari would focus the field and open the keyboard.
+  if (document.activeElement === field) field.setSelectionRange(1, 1);
+}
+
+function forgetTyping() {
+  echo(null, "");
+  resetTyping();
 }
 
 // Send the difference to the last value: works with composition and autocorrect.
@@ -671,8 +682,6 @@ field.addEventListener("keydown", e => {
   if (e.key === "Enter" || e.key === "Tab") {
     e.preventDefault();
     send({ t: "key", k: e.key.toLowerCase() });
-    if (e.key === "Enter") echo(null, "");
-    resetTyping();
   }
 });
 
