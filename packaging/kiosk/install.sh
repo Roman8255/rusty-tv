@@ -15,7 +15,7 @@ session=${SESSION:-rusty-tv-wayland}
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends --no-upgrade \
     curl libxkbcommon0 libxkbcommon-x11-0 libasound2 \
-    sddm labwc xwayland wtype iw \
+    sddm labwc xwayland iw \
     xserver-xorg openbox x11-utils x11-xserver-utils xdotool chromium \
     pipewire pipewire-pulse wireplumber bluez avahi-daemon \
     uxplay gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \

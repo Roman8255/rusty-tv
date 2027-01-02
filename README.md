@@ -169,8 +169,8 @@ updates itself from the TV; for changes to the kiosk setup run `git pull`, then 
 packaging/kiosk/install.sh` builds your checkout instead of downloading (needs [Rust](https://rustup.rs)).
 
 The session runs on Wayland (labwc): web apps draw to it directly, which is what makes Full HD video smooth on a
-Pi 4. Rusty TV itself runs under XWayland; the phone's keys go through `wtype` and its trackpad through the
-compositor's virtual pointer. The older X11 session is still installed: `SESSION=rusty-tv packaging/kiosk/install.sh`
+Pi 4. Rusty TV itself runs under XWayland; the phone's keys and trackpad go through the
+compositor's virtual keyboard and pointer. The older X11 session is still installed: `SESSION=rusty-tv packaging/kiosk/install.sh`
 switches back to it (there Chromium runs without GPU compositing).
 
 ## Security of the remote

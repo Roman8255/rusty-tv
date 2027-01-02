@@ -11,11 +11,11 @@ use enigo::{Axis, Coordinate, Direction, Enigo, Keyboard, Mouse, Settings};
 const PIXELS_PER_STEP: f32 = if cfg!(target_os = "macos") { 8.0 } else { 30.0 };
 
 /// How events reach other apps: through enigo, or in the Wayland kiosk through
-/// `wtype` for keys and a virtual pointer for the trackpad.
+/// a virtual keyboard and a virtual pointer of our own.
 enum Out {
     Enigo(Box<Enigo>),
     #[cfg(target_os = "linux")]
-    Wayland(Box<crate::wayland::Mouse>),
+    Wayland(Box<(crate::wayland::Mouse, crate::wayland::Keyboard)>),
 }
 
 pub struct Injector {
@@ -78,7 +78,11 @@ impl Out {
     fn new() -> Option<Self> {
         #[cfg(target_os = "linux")]
         if crate::wayland::display().is_some() {
-            return Some(Out::Wayland(Box::new(crate::wayland::Mouse::new()?)));
+            let devices = (
+                crate::wayland::Mouse::new()?,
+                crate::wayland::Keyboard::new()?,
+            );
+            return Some(Out::Wayland(Box::new(devices)));
         }
         let settings = Settings {
             open_prompt_to_get_permissions: false,
@@ -95,9 +99,9 @@ impl Out {
                 }
             }
             #[cfg(target_os = "linux")]
-            Out::Wayland(_) => {
-                if let Some(name) = keysym(key) {
-                    wtype(&["-k", name]);
+            Out::Wayland(devices) => {
+                if let Some((code, name)) = wayland_key(key) {
+                    devices.1.tap(code, name);
                 }
             }
         }
@@ -109,7 +113,13 @@ impl Out {
                 let _ = enigo.text(text);
             }
             #[cfg(target_os = "linux")]
-            Out::Wayland(_) => wtype(&["--", text]),
+            Out::Wayland(devices) => {
+                for c in text.chars() {
+                    devices
+                        .1
+                        .tap(position(c), &format!("U{:04X}", u32::from(c)));
+                }
+            }
         }
     }
 
@@ -119,7 +129,7 @@ impl Out {
                 let _ = enigo.move_mouse(x, y, Coordinate::Rel);
             }
             #[cfg(target_os = "linux")]
-            Out::Wayland(mouse) => mouse.motion(x, y),
+            Out::Wayland(devices) => devices.0.motion(x, y),
         }
     }
 
@@ -132,7 +142,7 @@ impl Out {
                 }
             }
             #[cfg(target_os = "linux")]
-            Out::Wayland(mouse) => mouse.place(x, y),
+            Out::Wayland(devices) => devices.0.place(x, y),
         }
     }
 
@@ -146,7 +156,7 @@ impl Out {
                 let _ = enigo.button(button, Direction::Click);
             }
             #[cfg(target_os = "linux")]
-            Out::Wayland(mouse) => mouse.click(match button {
+            Out::Wayland(devices) => devices.0.click(match button {
                 Button::Left => crate::wayland::LEFT,
                 Button::Right => crate::wayland::RIGHT,
             }),
@@ -164,42 +174,51 @@ impl Out {
                 }
             }
             #[cfg(target_os = "linux")]
-            Out::Wayland(mouse) => mouse.scroll(x, y),
+            Out::Wayland(devices) => devices.0.scroll(x, y),
         }
     }
 }
 
-/// Runs to the end, so that what is typed arrives in order.
-#[cfg(target_os = "linux")]
-fn wtype(args: &[&str]) {
-    let _ = std::process::Command::new("wtype")
-        .env(
-            "WAYLAND_DISPLAY",
-            crate::wayland::display().unwrap_or_default(),
-        )
-        .args(args)
-        .status();
+/// Where a US keyboard has the key for a character. A browser tells pages which
+/// physical key went down, so a letter must never arrive as Escape or Enter,
+/// which pages answer by clearing or sending a field. Characters that are not on
+/// it come from the Q key.
+#[cfg(any(target_os = "linux", test))]
+fn position(c: char) -> u32 {
+    const ROWS: [(u32, &str); 4] = [
+        (2, "1234567890-="),
+        (16, "qwertyuiop[]"),
+        (30, "asdfghjkl;'"),
+        (44, "zxcvbnm,./"),
+    ];
+    if c == ' ' {
+        return 57;
+    }
+    let c = c.to_ascii_lowercase();
+    ROWS.iter()
+        .find_map(|(first, keys)| Some(first + keys.find(c)? as u32))
+        .unwrap_or(16)
 }
 
-/// The XKB name of the key that `system_key` would press.
-#[cfg(target_os = "linux")]
-fn keysym(key: Key) -> Option<&'static str> {
+/// The key code and the XKB name of the key that `system_key` would press.
+#[cfg(any(target_os = "linux", test))]
+fn wayland_key(key: Key) -> Option<(u32, &'static str)> {
     Some(match key {
-        Key::Up => "Up",
-        Key::Down => "Down",
-        Key::Left => "Left",
-        Key::Right => "Right",
-        Key::Ok => "Return",
-        Key::Back => "Escape",
-        Key::Backspace => "BackSpace",
-        Key::Tab => "Tab",
-        Key::Space => "space",
-        Key::VolumeUp => "XF86AudioRaiseVolume",
-        Key::VolumeDown => "XF86AudioLowerVolume",
-        Key::Mute => "XF86AudioMute",
-        Key::PlayPause => "XF86AudioPlay",
-        Key::NextTrack => "XF86AudioNext",
-        Key::PrevTrack => "XF86AudioPrev",
+        Key::Up => (103, "Up"),
+        Key::Down => (108, "Down"),
+        Key::Left => (105, "Left"),
+        Key::Right => (106, "Right"),
+        Key::Ok => (28, "Return"),
+        Key::Back => (1, "Escape"),
+        Key::Backspace => (14, "BackSpace"),
+        Key::Tab => (15, "Tab"),
+        Key::Space => (57, "space"),
+        Key::VolumeUp => (115, "XF86AudioRaiseVolume"),
+        Key::VolumeDown => (114, "XF86AudioLowerVolume"),
+        Key::Mute => (113, "XF86AudioMute"),
+        Key::PlayPause => (164, "XF86AudioPlay"),
+        Key::NextTrack => (163, "XF86AudioNext"),
+        Key::PrevTrack => (165, "XF86AudioPrev"),
         Key::Home | Key::Search | Key::Apps | Key::Menu => return None,
     })
 }
@@ -271,6 +290,15 @@ mod tests {
         ] {
             assert!(key.is_media() && system_key(key).is_some());
         }
+    }
+
+    #[test]
+    fn typing_never_looks_like_escape_or_enter() {
+        for c in (' '..='~').chain("\u{e1}\u{10d}\u{17e}\u{20ac}".chars()) {
+            assert!(![1, 14, 15, 28].contains(&position(c)), "{c}");
+        }
+        assert_eq!((position('a'), position('A'), position('q')), (30, 30, 16));
+        assert_eq!(wayland_key(Key::Backspace), Some((14, "BackSpace")));
     }
 
     #[test]
