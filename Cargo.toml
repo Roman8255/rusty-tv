@@ -1,6 +1,6 @@
 [package]
 name = "rusty-tv"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Fast, modern TV home screen with a phone remote in your browser"
 license = "MIT"
