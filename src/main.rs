@@ -88,10 +88,23 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let (tx, rx) = mpsc::channel();
             let ctx = cc.egui_ctx.clone();
+            let fields = Arc::<model::Fields>::default();
+            #[cfg(target_os = "linux")]
+            {
+                let fields = fields.clone();
+                std::thread::Builder::new()
+                    .name("fields".into())
+                    .spawn(move || wayland::watch_fields(|open| fields.app(open)))?;
+            }
             // Kept so that Settings can move the remote to another port.
             let serve: ui::Serve = Box::new(move |port| {
                 let ctx = ctx.clone();
-                server::start(port, tx.clone(), Arc::new(move || ctx.request_repaint()))
+                server::start(
+                    port,
+                    tx.clone(),
+                    Arc::new(move || ctx.request_repaint()),
+                    fields.clone(),
+                )
             });
             let mut config = model::Config::load();
             let port = std::env::var("RUSTY_TV_PORT")

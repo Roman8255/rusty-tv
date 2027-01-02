@@ -88,6 +88,7 @@ CI draws these again, from made-up demo data, after every change on `main` that 
   the wheel to scroll; on a computer the remote is laid out side by side and your keyboard types on the TV. Linux (wlroots
   Wayland or X11) and macOS with Screen Recording already allowed; not Windows yet. Off switch in Settings.
 - **Phone remote in the browser.** Scan the QR code: arrows, trackpad with scrolling, live keyboard.
+  The keyboard opens by itself with a text field on the TV and closes with it (home screen search, and apps in the Raspberry Pi kiosk).
 - **Make it yours.** Accent color, interface size, 12/24 h clock, remote port, your own wallpaper sent from the phone.
 - **Fast and light.** Native Rust with [egui](https://github.com/emilk/egui); it redraws only when something changes.
 - **The mouse cursor stays out of the way:** it hides when you use the arrows or leave the trackpad alone.

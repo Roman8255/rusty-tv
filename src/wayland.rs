@@ -12,6 +12,10 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{event_created_child, Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols_misc::zwp_input_method_v2::client::{
+    zwp_input_method_manager_v2::ZwpInputMethodManagerV2 as MethodManager,
+    zwp_input_method_v2::{self as method, ZwpInputMethodV2 as Method},
+};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 as KeyboardManager,
     zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1 as VirtualKeyboard,
@@ -45,6 +49,10 @@ struct State {
     windows: Vec<(Handle, String, String)>,
     /// The compositor has said how big the overlay may be.
     configured: bool,
+    /// An app has a text field open; takes effect with the next "done".
+    field: bool,
+    /// What `watch_fields` has yet to pass on.
+    fields: Vec<bool>,
 }
 
 struct Client {
@@ -219,6 +227,25 @@ impl Keyboard {
     }
 }
 
+/// Calls `changed` whenever an app's text field opens or closes. Runs until the
+/// compositor goes away. It listens as an input method but never types as one:
+/// keys reach the apps as before.
+pub fn watch_fields(changed: impl Fn(bool)) -> Option<()> {
+    let mut client = connect()?;
+    let manager: MethodManager = client.globals.bind(&client.handle, 1..=1, ()).ok()?;
+    let _method = manager.get_input_method(&client.seat, &client.handle, ());
+    loop {
+        let served = client.queue.blocking_dispatch(&mut client.state);
+        for open in client.state.fields.drain(..) {
+            changed(open);
+        }
+        if served.is_err() {
+            changed(false);
+            return None;
+        }
+    }
+}
+
 /// A picture above everything, fullscreen apps included: the volume bar.
 pub struct Overlay {
     client: Client,
@@ -348,6 +375,26 @@ impl Dispatch<LayerSurface, ()> for State {
     }
 }
 
+impl Dispatch<Method, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &Method,
+        event: method::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            method::Event::Activate => state.field = true,
+            method::Event::Deactivate => state.field = false,
+            method::Event::Done => state.fields.push(state.field),
+            // Another input method is in charge, so nothing more will come.
+            method::Event::Unavailable => state.fields.push(false),
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wl_buffer::WlBuffer, ()> for State {
     fn event(
         _: &mut Self,
@@ -402,7 +449,8 @@ silent!(
     wl_shm_pool::WlShmPool,
     LayerShell,
     KeyboardManager,
-    VirtualKeyboard
+    VirtualKeyboard,
+    MethodManager
 );
 
 impl Dispatch<Manager, ()> for State {

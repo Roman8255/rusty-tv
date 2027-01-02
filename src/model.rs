@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// TCP port for the web remote. `RUSTY_TV_PORT` overrides it.
 pub const DEFAULT_PORT: u16 = 6767;
@@ -105,6 +105,69 @@ pub struct Stop {
     pub done: AtomicBool,
 }
 
+/// Whether a text field is open on the TV, told to every connected phone.
+#[derive(Debug, Default)]
+pub struct Fields(Mutex<FieldState>);
+
+#[derive(Debug, Default)]
+struct FieldState {
+    /// In a launched app.
+    app: bool,
+    /// On the home screen.
+    home: bool,
+    phones: Vec<(u64, crate::games::Outbox)>,
+    last: u64,
+}
+
+impl Fields {
+    fn state(&self) -> MutexGuard<'_, FieldState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn change(&self, set: impl FnOnce(&mut FieldState)) {
+        let mut state = self.state();
+        let before = state.app || state.home;
+        set(&mut state);
+        let open = state.app || state.home;
+        if open != before {
+            for (_, phone) in &state.phones {
+                let _ = phone.try_send(field_message(open));
+            }
+        }
+    }
+
+    /// Only the Wayland kiosk can tell.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn app(&self, open: bool) {
+        self.change(|s| s.app = open);
+    }
+
+    pub fn home(&self, open: bool) {
+        self.change(|s| s.home = open);
+    }
+
+    /// A phone that was away may have missed a field closing. One that is still
+    /// open is not news: whoever holds the phone chose the tab it shows.
+    pub fn join(&self, phone: crate::games::Outbox) -> u64 {
+        let mut state = self.state();
+        if !state.app && !state.home {
+            let _ = phone.try_send(field_message(false));
+        }
+        state.last += 1;
+        let id = state.last;
+        state.phones.push((id, phone));
+        id
+    }
+
+    pub fn leave(&self, id: u64) {
+        self.state().phones.retain(|(phone, _)| *phone != id);
+    }
+}
+
+fn field_message(open: bool) -> String {
+    format!(r#"{{"t":"field","open":{open}}}"#)
+}
+
 /// How a phone reaches this TV.
 #[derive(Debug, Clone)]
 pub struct ServerInfo {
@@ -114,6 +177,7 @@ pub struct ServerInfo {
     pub stop: Arc<Stop>,
     /// Set to refuse the live view.
     pub live_off: Arc<AtomicBool>,
+    pub fields: Arc<Fields>,
     /// Full URL including the pairing token; this goes into the QR code.
     pub pair_url: String,
     /// Code to type when the address is entered by hand.

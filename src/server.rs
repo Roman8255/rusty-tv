@@ -72,7 +72,12 @@ impl Default for Timeouts {
     }
 }
 
-pub fn start(port: u16, tx: Sender<Remote>, wake: Waker) -> io::Result<ServerInfo> {
+pub fn start(
+    port: u16,
+    tx: Sender<Remote>,
+    wake: Waker,
+    fields: Arc<model::Fields>,
+) -> io::Result<ServerInfo> {
     start_with(
         Ipv4Addr::UNSPECIFIED,
         port,
@@ -80,6 +85,7 @@ pub fn start(port: u16, tx: Sender<Remote>, wake: Waker) -> io::Result<ServerInf
         tx,
         wake,
         Timeouts::default(),
+        fields,
     )
 }
 
@@ -90,6 +96,7 @@ fn start_with(
     tx: Sender<Remote>,
     wake: Waker,
     timeouts: Timeouts,
+    fields: Arc<model::Fields>,
 ) -> io::Result<ServerInfo> {
     let listener = listen(bind, port)?;
     let port = listener.local_addr()?.port();
@@ -106,6 +113,7 @@ fn start_with(
         games_url: String::new(),
         room: Arc::default(),
         live_off: Arc::default(),
+        fields,
     };
     let room_code = random_pin()?;
     let board_key = random_token()?;
@@ -124,6 +132,7 @@ fn start_with(
         clients: Mutex::new(HashMap::new()),
         uploading: AtomicBool::new(false),
         live_off: info.live_off.clone(),
+        fields: info.fields.clone(),
         viewers: AtomicUsize::new(0),
         ip: ip.to_string(),
         room_code,
@@ -337,6 +346,7 @@ struct Shared {
     clients: Mutex<HashMap<IpAddr, usize>>,
     uploading: AtomicBool,
     live_off: Arc<AtomicBool>,
+    fields: Arc<model::Fields>,
     /// Sockets watching the screen.
     viewers: AtomicUsize,
     timeouts: Timeouts,
@@ -1156,7 +1166,16 @@ fn websocket(conn: Timed, req: Request, shared: &Shared) {
     let Some(mut ws) = paired_socket(conn, req, shared) else {
         return;
     };
+    let Ok(out) = ws.get_ref().stream.try_clone().and_then(writer) else {
+        return;
+    };
+    let id = shared.fields.join(out.clone());
+    read_remote(&mut ws, shared, &out);
+    shared.fields.leave(id);
+}
 
+/// Reads one phone until it closes or goes quiet. All answers go through `out`.
+fn read_remote(ws: &mut WebSocket<Timed>, shared: &Shared, out: &crate::games::Outbox) {
     // The page pings every few seconds, so a timeout means the phone is gone.
     loop {
         let message = ws.read();
@@ -1166,9 +1185,7 @@ fn websocket(conn: Timed, req: Request, shared: &Shared) {
         match message {
             Ok(Message::Text(text)) => match parse_command(text.as_str()) {
                 Some(Command::Ping) => {
-                    if ws.send(Message::text(r#"{"t":"pong"}"#)).is_err() {
-                        return;
-                    }
+                    let _ = out.try_send(r#"{"t":"pong"}"#.to_string());
                 }
                 Some(Command::Event(event)) => {
                     if !shared.send(event) {
@@ -1177,22 +1194,18 @@ fn websocket(conn: Timed, req: Request, shared: &Shared) {
                 }
                 None => {}
             },
-            Ok(Message::Close(_)) => {
-                let _ = ws.flush();
-                return;
-            }
+            Ok(Message::Close(_)) | Err(_) => return,
             Ok(_) => {}
-            Err(_) => return,
         }
     }
 }
 
-/// Writes everything queued for one game socket, so that a slow phone never
+/// Writes everything queued for one socket, so that a slow phone never
 /// holds up the others.
 fn writer(stream: TcpStream) -> io::Result<crate::games::Outbox> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<String>(64);
     std::thread::Builder::new()
-        .name("game-out".into())
+        .name("socket-out".into())
         .spawn(move || {
             let mut ws = WebSocket::from_raw_socket(stream, Role::Server, None);
             for text in rx {
@@ -1467,6 +1480,7 @@ mod tests {
                     handshake: Duration::from_millis(800),
                     ..Timeouts::default()
                 },
+                Arc::default(),
             )
             .expect("start");
             Self {
@@ -1751,6 +1765,7 @@ mod tests {
         )))
         .expect("send");
         assert!(text(&mut ws).contains("ok"));
+        assert!(text(&mut ws).contains("field"));
         ws.send(Message::text(r#"{"t":"key","k":"ok"}"#))
             .expect("send");
         ws.send(Message::text(r#"{"t":"ping"}"#)).expect("send");
@@ -1764,6 +1779,32 @@ mod tests {
         // An oversized message ends the connection.
         let _ = ws.send(Message::text("x".repeat(MAX_WS_MESSAGE * 2)));
         assert!(ws.read().is_err());
+    }
+
+    #[test]
+    fn phones_learn_of_text_fields_on_the_tv() {
+        let s = Server::new();
+        let mut ws = s.ws(Some(&format!("http://{}", s.host()))).expect("socket");
+        ws.send(Message::text(format!(
+            r#"{{"t":"auth","token":"{}"}}"#,
+            s.token()
+        )))
+        .expect("auth");
+        assert!(text(&mut ws).contains("ok"));
+        let (open, closed) = (
+            r#"{"t":"field","open":true}"#,
+            r#"{"t":"field","open":false}"#,
+        );
+        // The first tells a phone that was away that nothing is open.
+        assert_eq!(text(&mut ws), closed);
+        s.info.fields.app(true);
+        assert_eq!(text(&mut ws), open);
+        // An app's field keeps the keyboard up, whatever the home screen says.
+        s.info.fields.home(false);
+        s.info.fields.app(false);
+        assert_eq!(text(&mut ws), closed);
+        s.info.fields.home(true);
+        assert_eq!(text(&mut ws), open);
     }
 
     #[test]
@@ -1913,6 +1954,7 @@ mod tests {
             tx,
             Arc::new(|| {}),
             Timeouts::default(),
+            Arc::default(),
         )
         .expect("start");
         println!("URL {} PIN {}", info.pair_url, info.pin);
