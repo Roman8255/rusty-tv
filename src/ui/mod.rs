@@ -1107,6 +1107,13 @@ impl App {
     }
 
     fn drain_remote(&mut self, ctx: &Context) {
+        self.take_remote(ctx);
+        // The phone shows its keyboard while there is something to type into.
+        let searching = self.hub_focused && self.overlay == Some(Overlay::Search);
+        self.info.fields.home(searching);
+    }
+
+    fn take_remote(&mut self, ctx: &Context) {
         self.info.live_off.store(
             self.config.no_live_view,
             std::sync::atomic::Ordering::SeqCst,

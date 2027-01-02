@@ -20,6 +20,7 @@ impl Tv {
         let (remote, rx) = mpsc::channel();
         let info = ServerInfo {
             live_off: Default::default(),
+            fields: Default::default(),
             ip: "192.168.1.50".into(),
             port: 6767,
             stop: Arc::new(Stop::default()),
